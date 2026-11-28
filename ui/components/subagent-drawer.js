@@ -90,6 +90,7 @@
           <span>${esc(sa.stepCount ?? 0)} step${Number(sa.stepCount) === 1 ? '' : 's'}</span>
           ${sa.formattedContextTokens ? html`<span>· ${esc(sa.formattedContextTokens)} ctx</span>` : ''}
           ${sa.durationFormatted && sa.durationFormatted !== '—' ? html`<span>· ${esc(sa.durationFormatted)}</span>` : ''}
+          ${Number(sa.consumedCredits) > 0 ? html`<span>· -${esc(Number(sa.consumedCredits).toLocaleString('en-US'))} cr${sa.formattedCreditsCost ? html` (${esc(sa.formattedCreditsCost)})` : ''}</span>` : ''}
           ${sa.formattedParentContextTokens ? html`<span>· ${esc(sa.formattedParentContextTokens)} in parent</span>` : ''}
           ${sa.spawnStepRef ? html`<span class="thinking-sub">(${esc(sa.spawnStepRef)})</span>` : ''}
           ${isCurrent ? html`<span class="subagent-viewing">Viewing</span>` : ''}
@@ -163,6 +164,11 @@
     if (runningCount > 0) rightParts.push(`${esc(runningCount)} running`);
     rightParts.push(`${esc(totalSteps)} step${totalSteps === 1 ? '' : 's'}`);
     if (cumulativeTokensText) rightParts.push(`${esc(cumulativeTokensText)} total`);
+    if (Number(subagents?.subagentCredits) > 0 && subagents?.formattedSubagentCreditsCost) {
+      rightParts.push(`-${esc(Number(subagents.subagentCredits).toLocaleString('en-US'))} cr (${esc(subagents.formattedSubagentCreditsCost)})`);
+    } else if (subagents?.isCustomSession && subagents?.formattedSubagentCost) {
+      rightParts.push(`API ~${esc(subagents.formattedSubagentCost)}`);
+    }
     if (parentTokensText) rightParts.push(`${esc(parentTokensText)} in context`);
     const runningDotHtml = runningCount > 0
       ? html`

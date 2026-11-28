@@ -5,6 +5,7 @@ import {
   buildModelLookup,
   countInvocationRetries,
   extractInvocationCharMetrics,
+  extractPromptSnippet,
   measureInvocationThinking,
   formatThinkingTokens,
   resolveInvocationModel,
@@ -1179,4 +1180,12 @@ test('analyzeModelAndEffortFit clears stale lastKnownExecEnum across single-mode
     catalog,
   );
   assert.equal(twoFastFit.latestTurnFit.shortModelLabel, 'Sonnet 5.5 → 4 Hydrogen');
+
+  // Prompt snippet retains up to 160 chars so CSS ellipsis scales to container width instead of clipping at 33 chars
+  const mediumPrompt = 'I think we need to improve the responsiveness of the usage tab and revisit the tiny plan burn usage.';
+  assert.equal(extractPromptSnippet({ userInput: { userResponse: mediumPrompt } }), mediumPrompt);
+  const veryLongPrompt = 'x'.repeat(200);
+  const clippedPrompt = extractPromptSnippet({ userInput: { userResponse: veryLongPrompt } });
+  assert.equal(clippedPrompt.length, 160);
+  assert.ok(clippedPrompt.endsWith('…'));
 });

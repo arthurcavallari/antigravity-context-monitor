@@ -58,13 +58,14 @@ test('with the kit loaded, the tab bar stays a tablist and switches are single f
   const { cm, root } = loadDom({ withKit: true });
   cm.setHtml(
     root,
-    cm.renderTopHeaderAndTabs({ model: { badgeLabel: 'Gemini' }, context: {} }, { activeTab: 'diagnostics' }) +
+    cm.renderTopHeaderAndTabs({ model: { badgeLabel: 'Gemini' }, context: {} }, { activeTab: 'diagnostics', prevPrimaryTab: 'usage' }) +
       cm.renderContextTab({ context: { categories: [] }, planUsage: { aiCredits: { useAiCredits: true } }, turnInsights: {} }),
   );
   const tabs = [...root.querySelectorAll('#tab-nav .agy-toggle-item')];
   assert.equal(root.querySelector('#tab-nav').getAttribute('role'), 'tablist');
   assert.deepEqual(tabs.map((t) => t.getAttribute('role')), ['tab', 'tab', 'tab']);
-  assert.deepEqual(tabs.map((t) => t.getAttribute('aria-selected')), ['false', 'false', 'true']);
+  assert.deepEqual(tabs.map((t) => t.getAttribute('aria-selected')), ['false', 'false', 'false']);
+  assert.equal(root.querySelector('#diagnostics-btn').getAttribute('aria-pressed'), 'true');
   assert.ok(tabs.every((t) => !t.hasAttribute('aria-checked')), 'tabs must not be announced as radios');
 
   const sw = root.querySelector('#ai-overage-toggle');
@@ -180,7 +181,6 @@ test('quota bars are colored by what is left, and the overage switch has a descr
   const { cm } = loadDom();
   const html = cm.renderContextTab({
     context: { categories: [] },
-    turnInsights: {},
     planUsage: {
       activeGroupId: 'gemini',
       groups: [
@@ -189,6 +189,7 @@ test('quota bars are colored by what is left, and the overage switch has a descr
       ],
       aiCredits: { useAiCredits: false },
     },
+    turnInsights: {},
   });
   const levels = [...html.matchAll(/class="quota-fill (\w+)" style="width:(\d+)%"/g)].map((m) => [m[2], m[1]]);
   assert.deepEqual(levels, [['62', 'ok'], ['20', 'warn'], ['9', 'danger'], ['90', 'ok']]);
@@ -287,7 +288,8 @@ test('subagent cards and culprit rows have one stretched title button instead of
 test('narrow-pane helpers: tab labels can truncate, and category rows carry their share', () => {
   const { cm } = loadDom();
   const header = cm.renderTopHeaderAndTabs({ model: { badgeLabel: 'Gemini' }, context: {} }, { activeTab: 'context' });
-  assert.match(header, /data-tab="mcp"\s+title="MCP &amp; Budgets"\s*><span class="tab-label">MCP &amp; Budgets<\/span>/);
+  assert.match(header, /data-tab="mcp"\s+title="Tools, Skills &amp; MCP Budgets"\s*><span class="tab-label">Tools<\/span>/);
+  assert.match(header, /id="diagnostics-btn"[^>]*aria-label="Diagnostics"/);
   const tab = cm.renderContextTab({
     context: { categories: [{ id: 'messages', label: 'Messages', color: '#111', inActiveContext: true, tokens: 5, pct: 20, formattedTokens: '50.0k', formattedPct: '20.0%' }] },
     planUsage: {},

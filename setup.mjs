@@ -36,6 +36,7 @@ runSidecarSetup({
     'ui/core.js',
     'ui/app.js',
     'ui/components/context-tab.js',
+    'ui/components/cost-tab.js',
     'ui/components/context-drawers.js',
     'ui/components/subagent-drawer.js',
     'ui/components/mcp-budgets-tab.js',

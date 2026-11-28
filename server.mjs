@@ -20,6 +20,7 @@ import {
 } from './lib/constants.mjs';
 import { fetchFullTelemetry } from './lib/context-telemetry.mjs';
 import { fetchDiagnosticsSnapshot } from './lib/diagnostics.mjs';
+import { createExporter } from './lib/exporter.mjs';
 import { buildMcpTools, checkMonitorAuth, createMonitorMutators } from './lib/mcp-tools.mjs';
 
 const sdk = await import('sidecar_sdk').catch(() => null);
@@ -75,6 +76,7 @@ app.page('/shell.css', createShellCssHandler({ ResponseClass: Response }));
 app.page('/shell.js', createShellClientHandler({ ResponseClass: Response }));
 registerUiRoutes(app, { modules: ['core', 'tabs', 'overlays', 'controls', 'surfaces'], ResponseClass: Response });
 export const stateSync = createMonitorStateSync(app, isMain ? {} : { dataDir: '' });
+export const exporter = createExporter();
 
 const handleTelemetry = async (d, ctx) => {
   const authErr = stateSync.checkAuth(d, ctx);
@@ -83,6 +85,7 @@ const handleTelemetry = async (d, ctx) => {
     cascadeId: String(d?.cascadeId || ''),
     hostCascadeId: String(d?.hostCascadeId || ''),
     workspaceUris: Array.isArray(d?.workspaceUris) ? d.workspaceUris : [],
+    includeSubagentCost: Boolean(d?.includeSubagentCost),
   });
   if (res?.session?.cascadeId) lastActiveCascadeId = res.session.cascadeId;
   return res;
@@ -94,6 +97,15 @@ app.api('/api/diagnostics', async (d, ctx) => stateSync.checkAuth(d, ctx) || fet
   includeLogs: Boolean(d?.includeLogs),
   ...(Array.isArray(d?.steps) ? { steps: d.steps } : {}),
 }), 'POST');
+app.api('/api/export', async (d, ctx) => {
+  const authErr = stateSync.checkAuth(d, ctx);
+  if (authErr) return authErr;
+  try {
+    return await exporter.exportMarkdown(d || {});
+  } catch (err) {
+    return { ok: false, status: err?.statusCode || 500, error: String(err?.message || err) };
+  }
+}, 'POST');
 for (const [p, act] of MUTATION_ROUTES) {
   app.api(p, async (d, ctx) => stateSync.checkAuth(d, ctx) || (await stateSync.mutate(act, d || {})).result, 'POST');
 }

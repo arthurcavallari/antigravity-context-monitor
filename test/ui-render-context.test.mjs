@@ -157,7 +157,7 @@ test('renderSubagentsDrawer hides when empty and renders L1/L2 hierarchy with XS
     formattedParentContextTokens: '4.8k',
     items: [
       {
-        cascadeId: 'sub-l1', nestingDepth: 1, typeName: 'argon-840k', role: 'Coordinator',
+        cascadeId: 'sub-l1', nestingDepth: 1, typeName: 'code-auditor', role: 'Coordinator',
         title: `Coordinator ${HOSTILE}`, modelBadge: `Gemini 4 Argon ${HOSTILE}`, statusBadge: 'Done',
         isRunning: false, stepCount: 12, durationFormatted: '2m 10s',
         formattedParentContextTokens: '4.8k', spawnStepRef: '#4', promptPreview: `Prompt ${HOSTILE}`,
@@ -226,9 +226,14 @@ test('mounts <agy-toggle-group> and the overage switch track in linkedom with Ag
   for (const rel of UI_SCRIPTS) vm.runInContext(readFileSync(join(UI_DIR, rel), 'utf8'), ctx, { filename: rel });
   const cm = window.ContextMonitor;
   const root = document.getElementById('root');
-  cm.setHtml(root, cm.renderTopHeaderAndTabs({ model: { badgeLabel: 'Gemini' }, context: {} }, { activeTab: 'mcp' }) + cm.renderContextTab({ context: { categories: [] }, planUsage: { aiCredits: { useAiCredits: true } }, turnInsights: {} }));
+  cm.setHtml(
+    root,
+    cm.renderTopHeaderAndTabs({ model: { badgeLabel: 'Gemini' }, context: {} }, { activeTab: 'mcp' }) +
+      cm.renderContextTab({ context: { categories: [] }, planUsage: { aiCredits: { useAiCredits: true } }, turnInsights: {} }),
+  );
   assert.equal(root.querySelectorAll('agy-toggle-group .agy-toggle-item').length, 3);
   assert.equal(root.querySelector('agy-toggle-group .agy-toggle-item.active')?.getAttribute('data-tab'), 'mcp');
+  assert.ok(root.querySelector('#diagnostics-btn'));
   assert.ok(root.querySelector('#ai-overage-toggle.agy-switch.on[role="switch"]'));
 });
 

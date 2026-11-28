@@ -20,7 +20,7 @@ import {
   fetchFullTelemetry,
   hydrateSwarmSummaries,
 } from '../lib/context-telemetry.mjs';
-import { clearRpcCache } from '../lib/rpc-cache.mjs';
+import { clearRpcCache, lsRpcCache } from '../lib/rpc-cache.mjs';
 import { setAiCreditsOverageSetting } from '../lib/plan-quota.mjs';
 import {
   GEMINI_CONTEXT_CEILING,
@@ -325,6 +325,95 @@ test('computeContextTelemetry derives exact working memory against 256k ceiling 
     .filter((c) => c.inActiveContext)
     .reduce((sum, c) => sum + c.tokens, 0);
   assert.equal(activeSum, scaledTelemetry.totalUsedTokens);
+
+  // Antigravity 2.35+ splits prompt sections into separate top-level TokenType groups
+  const splitTelemetry = computeContextTelemetry(
+    [
+      {
+        chatModel: {
+          usage: { inputTokens: '15000', cacheReadTokens: '105156' },
+          chatStartMetadata: {
+            contextWindowMetadata: {
+              maxContextTokens: 256000,
+              estimatedTokensUsed: 120156,
+              tokenBreakdown: {
+                groups: [
+                  {
+                    source: 'TOKEN_SOURCE_SYSTEM',
+                    name: 'Unspecified',
+                    numTokens: 99,
+                    children: [{ name: 'Identity', numTokens: 99 }],
+                  },
+                  {
+                    type: 'TOKEN_TYPE_SYSTEM_PROMPT',
+                    source: 'TOKEN_SOURCE_SYSTEM',
+                    numTokens: 3742,
+                    children: [{ name: 'artifacts', numTokens: 3742 }],
+                  },
+                  {
+                    type: 'TOKEN_TYPE_MCP_TOOLS',
+                    source: 'TOKEN_SOURCE_SYSTEM',
+                    numTokens: 1646,
+                    children: [{ name: 'mcp_servers', numTokens: 1646 }],
+                  },
+                  {
+                    type: 'TOKEN_TYPE_SUBAGENTS',
+                    source: 'TOKEN_SOURCE_SYSTEM',
+                    numTokens: 3113,
+                    children: [{ name: 'subagents', numTokens: 3113 }],
+                  },
+                  {
+                    type: 'TOKEN_TYPE_SKILLS',
+                    source: 'TOKEN_SOURCE_SYSTEM',
+                    numTokens: 12680,
+                    children: [{ name: 'skills', numTokens: 12680 }],
+                  },
+                  {
+                    type: 'TOKEN_TYPE_WORKFLOWS',
+                    source: 'TOKEN_SOURCE_SYSTEM',
+                    numTokens: 320,
+                  },
+                  {
+                    type: 'TOKEN_TYPE_PLUGINS',
+                    source: 'TOKEN_SOURCE_SYSTEM',
+                    numTokens: 1633,
+                    children: [{ name: 'featured_plugins', numTokens: 1633 }],
+                  },
+                  {
+                    type: 'TOKEN_TYPE_RULES',
+                    source: 'TOKEN_SOURCE_SYSTEM',
+                    numTokens: 1763,
+                    children: [{ name: 'user_rules', numTokens: 1763 }],
+                  },
+                  {
+                    type: 'TOKEN_TYPE_TOOLS',
+                    source: 'TOKEN_SOURCE_SYSTEM',
+                    numTokens: 10895,
+                    children: [
+                      { name: 'read_file', numTokens: 9766 },
+                      { name: 'mcp_gemini_search_docs', numTokens: 1129 },
+                    ],
+                  },
+                  {
+                    type: 'TOKEN_TYPE_CHAT_MESSAGES',
+                    numTokens: 84265,
+                  },
+                ],
+              },
+            },
+          },
+        },
+      },
+    ],
+    {},
+    { ceiling: 256000, ceilingFormatted: '256k' }
+  );
+  const splitById = Object.fromEntries(splitTelemetry.categories.map((c) => [c.id, c]));
+  assert.equal(splitById.skills.tokens, 13000);
+  assert.equal(splitById.mcpToolsActive.tokens, 1646 + 1129);
+  assert.equal(splitById.systemTools.tokens, 9766);
+  assert.equal(splitById.systemPrompt.tokens, 99 + 3742 + 3113 + 1633 + 1763);
+  assert.equal(splitById.messages.tokens, 84265);
 });
 
 test('fetchFullTelemetry orchestrates all RPCs and resolves theme and planUsage without error', async () => {
@@ -690,7 +779,7 @@ test('collectSubagentTree and selectActiveTrajectory resolve L1/L2 hierarchy, mo
           rootConversationId: 'root-conv',
           nestingDepth: 1,
           subagentSpec: {
-            typeName: 'argon-840k',
+            typeName: 'code-auditor',
             role: 'Architecture Coordinator',
             model: 'MODEL_PLACEHOLDER_M73',
           },
@@ -702,7 +791,7 @@ test('collectSubagentTree and selectActiveTrajectory resolve L1/L2 hierarchy, mo
   assert.equal(formatDurationCompact('2026-11-02T10:00:00Z', '2026-11-02T10:00:42Z', false, nowMs), '42s');
   assert.equal(formatDurationCompact('2026-11-02T10:01:00Z', '2026-11-02T10:04:12Z', false, nowMs), '3m 12s');
   assert.equal(formatDurationCompact('2026-11-02T08:41:00Z', '2026-11-02T10:00:00Z', false, nowMs), '1h 19m');
-  assert.equal(formatSubagentTitle(trajectoriesResponse.trajectorySummaries['sub-l1-a'], 'sub-l1-a'), 'Architecture Coordinator (argon-840k)');
+  assert.equal(formatSubagentTitle(trajectoriesResponse.trajectorySummaries['sub-l1-a'], 'sub-l1-a'), 'Architecture Coordinator (code-auditor)');
 
   const tree = collectSubagentTree(trajectoriesResponse, 'root-conv', 'root-conv', modelConfigData, nowMs);
   assert.equal(tree.totalCount, 4);
@@ -746,7 +835,7 @@ test('collectSubagentTree and selectActiveTrajectory resolve L1/L2 hierarchy, mo
   assert.equal(subSelected.activeSession.cascadeId, 'sub-l2-worker');
   assert.equal(subSelected.activeSession.isSubagent, true);
   assert.equal(subSelected.activeSession.parentConversationId, 'sub-l1-a');
-  assert.equal(subSelected.activeSession.parentTitle, 'Architecture Coordinator (argon-840k)');
+  assert.equal(subSelected.activeSession.parentTitle, 'Architecture Coordinator (code-auditor)');
   assert.equal(subSelected.activeSession.rootConversationId, 'root-conv');
   assert.equal(subSelected.activeSession.rootTitle, 'Root Feature Task');
   assert.equal(subSelected.activeSession.nestingDepth, 2);
@@ -988,7 +1077,7 @@ test('fetchFullTelemetry preserves cached root/L1 enrichment across >60s idle & 
           parentConversationId: 'root-1',
           rootConversationId: 'root-1',
           nestingDepth: 1,
-          subagentSpec: { typeName: 'argon-840k', role: 'L1 Coordinator' },
+          subagentSpec: { typeName: 'code-auditor', role: 'L1 Coordinator' },
         },
       },
       'sub-l2': {
@@ -1041,7 +1130,7 @@ test('fetchFullTelemetry preserves cached root/L1 enrichment across >60s idle & 
               {
                 type: 'CORTEX_STEP_TYPE_INVOKE_SUBAGENT',
                 invokeSubagent: {
-                  subagents: [{ typeName: 'argon-840k', role: 'L1 Coordinator', initialPrompt: 'Coordinate L1 audit' }],
+                  subagents: [{ typeName: 'code-auditor', role: 'L1 Coordinator', initialPrompt: 'Coordinate L1 audit' }],
                   results: [{ conversationId: 'sub-l1' }],
                 },
               },
@@ -1156,7 +1245,7 @@ test('fetchFullTelemetry preserves cached root/L1 enrichment across >60s idle & 
 
   // In sub-l2's own Largest Items in Context, step 0 (sender=sub-l1) is labeled as Parent task, not Subagent reply
   const step0Culprit = l2View.turnInsights.culprits.topChatSteps[0];
-  assert.equal(step0Culprit.label, 'Parent task: argon-840k');
+  assert.equal(step0Culprit.label, 'Parent task: code-auditor');
   assert.equal(step0Culprit.badge, 'Prompt');
   assert.equal(step0Culprit.subagentId, 'sub-l1');
 
@@ -2317,4 +2406,69 @@ test('hydrateSwarmSummaries reverse-resolves cold coordinator from worker conver
     clearConversationDetails();
     rmSync(tmp, { recursive: true, force: true });
   }
+});
+
+test('fetchFullTelemetry attaches cost payload and refreshes RetrieveUserQuotaSummary on executing -> idle transition after 4s cooldown', async () => {
+  clearRpcCache();
+  clearConversationDetails();
+  const ls = fakeLs('127.0.0.1:59881', ['c-cost']);
+  let nowMs = 100_000;
+  ls.summary = {
+    status: 'CASCADE_RUN_STATUS_RUNNING',
+    lastModifiedTime: '2026-11-26T12:00:00Z',
+    annotations: { title: 'Live Cost Session' },
+  };
+  ls.steps = [
+    { type: 'CORTEX_STEP_TYPE_USER_INPUT', userInput: { userResponse: 'Run build' }, status: 'CORTEX_STEP_STATUS_DONE' },
+    { type: 'CORTEX_STEP_TYPE_PLANNER_RESPONSE', status: 'CORTEX_STEP_STATUS_RUNNING' },
+  ];
+  ls.generators = [
+    {
+      stepIndices: [1],
+      chatModel: {
+        responseModel: 'gemini-4-carbon',
+        usage: { inputTokens: 25_000, cacheReadTokens: 75_000, outputTokens: 1_000 },
+      },
+    },
+  ];
+
+  const r1 = await fetchFullTelemetry({ ...ls.options, cascadeId: 'c-cost', nowMs });
+  assert.ok(r1.cost, 'fetchFullTelemetry must attach cost payload');
+  assert.equal(r1.cost.callCount, 1);
+  assert.equal(ls.calls.RetrieveUserQuotaSummary, 1);
+
+  // Intermediate 1.5s streaming poll while STILL RUNNING adds generator #2 before IDLE transition
+  nowMs += 1_500;
+  lsRpcCache.invalidate('GetAllCascadeTrajectories');
+  ls.steps.push({ type: 'CORTEX_STEP_TYPE_PLANNER_RESPONSE', status: 'CORTEX_STEP_STATUS_RUNNING' });
+  ls.generators.push({
+    stepIndices: [2],
+    chatModel: {
+      responseModel: 'gemini-flash-worker-agy',
+      usage: { inputTokens: 10_000, cacheReadTokens: 90_000, outputTokens: 500 },
+    },
+  });
+  await fetchFullTelemetry({ ...ls.options, cascadeId: 'c-cost', nowMs });
+  assert.equal(ls.calls.RetrieveUserQuotaSummary, 1, 'streaming poll inside 30s TTL keeps cached quota');
+
+  // Transition executing -> idle at +5s total (>= 4s cooldown) with no extra generator added on the final poll
+  nowMs += 3_500;
+  lsRpcCache.invalidate('GetAllCascadeTrajectories');
+  ls.summary = {
+    ...ls.summary,
+    status: 'CASCADE_RUN_STATUS_IDLE',
+    lastModifiedTime: '2026-11-26T12:00:05Z',
+  };
+  ls.steps[1].status = 'CORTEX_STEP_STATUS_DONE';
+  ls.steps[2].status = 'CORTEX_STEP_STATUS_DONE';
+
+  const r2 = await fetchFullTelemetry({ ...ls.options, cascadeId: 'c-cost', nowMs });
+  assert.equal(r2.cost.callCount, 2);
+  assert.equal(ls.calls.RetrieveUserQuotaSummary, 2, 'executing -> idle after streaming polls invalidates 30s quota cache once');
+
+  // Subsequent idle poll 2s later stays cached on 30s TTL
+  nowMs += 2_000;
+  lsRpcCache.invalidate('GetAllCascadeTrajectories');
+  await fetchFullTelemetry({ ...ls.options, cascadeId: 'c-cost', nowMs });
+  assert.equal(ls.calls.RetrieveUserQuotaSummary, 2, 'idle polls keep 30s TTL');
 });
