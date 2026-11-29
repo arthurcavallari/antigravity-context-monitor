@@ -638,6 +638,7 @@ test('fetchDiagnosticsSnapshot maps GetRemoteControlInfoResponse.instanceId [CM-
 
 test('restartSidecarById tolerates benign LS "project name already exists" errors and launch.mjs accepts plugin:// origin [CM-10]', async () => {
   const { copyFileSync } = await import('node:fs');
+  const { createServer } = await import('node:net');
   const { spawn } = await import('node:child_process');
   const { restartSidecarById } = await import('../lib/diagnostics.mjs');
 
@@ -677,7 +678,10 @@ test('restartSidecarById tolerates benign LS "project name already exists" error
   const dir = mkdtempSync(join(tmpdir(), 'cm-launch-'));
   const isolatedLauncher = join(dir, 'launch.mjs');
   copyFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', 'launch.mjs'), isolatedLauncher);
-  const port = 58100 + Math.floor(Math.random() * 600);
+  const probeSrv = createServer();
+  await new Promise((r) => probeSrv.listen(0, '127.0.0.1', r));
+  const port = probeSrv.address().port;
+  await new Promise((r) => probeSrv.close(r));
   const proc = spawn(process.execPath, [isolatedLauncher], {
     env: {
       ...process.env,
@@ -690,7 +694,7 @@ test('restartSidecarById tolerates benign LS "project name already exists" error
   });
   try {
     let okRes = null;
-    for (let i = 0; i < 20; i++) {
+    for (let i = 0; i < 100; i++) {
       try {
         okRes = await fetch(`http://127.0.0.1:${port}/__launcher/retry`, {
           method: 'POST',

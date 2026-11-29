@@ -540,3 +540,114 @@ test('2.34.0 M537 XHigh, mapThinkingLevel(7), Orchestrator (Neon) effort, and co
   assert.ok(refs.includes('MODEL_PLACEHOLDER_M988'), 'collects generator planExecuteConfig.executionModel');
   assert.ok(refs.includes('MODEL_PLACEHOLDER_M977'), 'collects step-level steps[i].model');
 });
+
+test('Nov 30 sunset (4 Argon & 3.8 Flash): prefers 4 Carbon & 4 Hydrogen whenever co-resident or past sunset while keeping historical badge resolution', async () => {
+  const { hydrateCatalogFromSnapshot, parseAvailableModelsCatalog } = await import('../lib/model-catalog.mjs');
+  const { analyzeModelAndEffortFit } = await import('../lib/effort-advisor.mjs');
+
+  const emptyCat = hydrateCatalogFromSnapshot({});
+  assert.equal(emptyCat.families.geminiFlagship, '4 Carbon', 'cold empty catalog defaults geminiFlagship to 4 Carbon');
+  assert.equal(emptyCat.families.geminiFast, '4 Hydrogen', 'cold empty catalog defaults geminiFast to 4 Hydrogen');
+
+  const mixedAvail = {
+    response: {
+      defaultAgentModelId: 'gemini-4-argon-high',
+      tieredModelIds: { flash: ['gemini-3.8-flash-low', 'gemini-4-hydrogen-low'] },
+      agentModelSorts: [
+        {
+          groups: [
+            {
+              modelIds: [
+                'gemini-4-argon-high',
+                'gemini-4-carbon-high',
+                'gemini-3.8-flash-low',
+                'gemini-4-hydrogen-low',
+              ],
+            },
+          ],
+        },
+      ],
+      models: {
+        'gemini-4-argon-high': { model: 'MODEL_PLACEHOLDER_M417', displayName: 'Gemini 4 Argon (High)', modelProvider: 'MODEL_PROVIDER_GOOGLE' },
+        'gemini-4-carbon-high': { model: 'MODEL_PLACEHOLDER_M427', displayName: 'Gemini 4 Carbon (High)', modelProvider: 'MODEL_PROVIDER_GOOGLE' },
+        'gemini-3.8-flash-low': { model: 'MODEL_PLACEHOLDER_M81', displayName: 'Gemini 3.8 Flash (Low)', modelProvider: 'MODEL_PROVIDER_GOOGLE' },
+        'gemini-4-hydrogen-low': { model: 'MODEL_PLACEHOLDER_M527', displayName: 'Gemini 4 Hydrogen (Low)', modelProvider: 'MODEL_PROVIDER_GOOGLE' },
+        'gemini-4-hydrogen-sonar': { model: 'MODEL_PLACEHOLDER_M578', modelProvider: 'MODEL_PROVIDER_GOOGLE', thinkingLevel: 1 },
+      },
+    },
+  };
+  const preSunset = parseAvailableModelsCatalog(mixedAvail, {}, '2026-11-27T12:00:00Z');
+  assert.equal(preSunset.families.geminiFlagship, '4 Carbon', 'prefers 4 Carbon over sunsetting 4 Argon even when Argon is defaultAgentModelId');
+  assert.equal(preSunset.families.geminiFast, '4 Hydrogen', 'prefers 4 Hydrogen over sunsetting 3.8 Flash even when 3.8 Flash is listed first');
+  assert.equal(preSunset.byId.get('gemini-4-hydrogen-sonar')?.isFast, true, 'gemini-4-hydrogen-sonar is classified as fast');
+  assert.equal(preSunset.byId.get('gemini-4-hydrogen-sonar')?.isFlagship, false, 'gemini-4-hydrogen-sonar is not misclassified as flagship');
+  assert.equal(preSunset.byEnum.get('MODEL_PLACEHOLDER_M417')?.label, 'Gemini 4 Argon (High)', 'historical 4 Argon turns still resolve their label');
+  assert.equal(preSunset.byEnum.get('MODEL_PLACEHOLDER_M81')?.label, 'Gemini 3.8 Flash (Low)', 'historical 3.8 Flash turns still resolve their label');
+
+  const sunsetOnlyPastNov30 = parseAvailableModelsCatalog(
+    {
+      response: {
+        defaultAgentModelId: 'gemini-4-argon-high',
+        tieredModelIds: { flash: ['gemini-3.8-flash-low'] },
+        agentModelSorts: [{ groups: [{ modelIds: ['gemini-4-argon-high', 'gemini-3.8-flash-low'] }] }],
+        models: {
+          'gemini-4-argon-high': { model: 'MODEL_PLACEHOLDER_M417', displayName: 'Gemini 4 Argon (High)', modelProvider: 'MODEL_PROVIDER_GOOGLE' },
+          'gemini-3.8-flash-low': { model: 'MODEL_PLACEHOLDER_M81', displayName: 'Gemini 3.8 Flash (Low)', modelProvider: 'MODEL_PROVIDER_GOOGLE' },
+        },
+      },
+    },
+    {},
+    '2026-11-30T00:00:00Z',
+  );
+  assert.equal(sunsetOnlyPastNov30.families.geminiFlagship, '4 Carbon', 'on/after Nov 30 sunset, never recommends 4 Argon');
+  assert.equal(sunsetOnlyPastNov30.families.geminiFast, '4 Hydrogen', 'on/after Nov 30 sunset, never recommends 3.8 Flash');
+
+  // Cold empty modelConfigData on a historical Argon Low thrashing turn recommends 4 Carbon (High), not 4 Argon (High)
+  const coldFit = analyzeModelAndEffortFit(
+    [
+      {
+        stepIndices: [1],
+        chatModel: {
+          model: 'MODEL_PLACEHOLDER_M419',
+          retryInfos: [{ retryReason: 'RETRY_REASON_MODEL_CORRECTABLE' }],
+          usage: { inputTokens: '20000', outputTokens: '400', thinkingOutputTokens: '100' },
+        },
+      },
+    ],
+    [
+      { type: 'CORTEX_STEP_TYPE_USER_INPUT', userInput: { userResponse: 'fix parser' } },
+      { type: 'CORTEX_STEP_TYPE_REPLACE_FILE_CONTENT' },
+    ],
+    {},
+  );
+  assert.equal(coldFit.latestTurnFit.status, 'thrashing');
+  assert.equal(coldFit.latestTurnFit.recommendedModel, '4 Carbon (High)');
+
+  // UI-only GetCascadeModelConfigData merge never falsely retires internal/subagent/tiered models, and clears removed leavingSoon tags
+  const { mergeModelCatalogSnapshots } = await import('../lib/model-catalog.mjs');
+  const fullCat = parseAvailableModelsCatalog(
+    makeXenonCatalog(),
+    {
+      clientModelConfigs: [
+        { modelId: 'gemini-5-xenon-xhigh', label: 'Gemini 5 Xenon (XHigh)', tagTitle: 'Leaving soon', modelOrAlias: { model: 'MODEL_PLACEHOLDER_M910' } },
+      ],
+    },
+    '2026-11-28T00:00:00Z',
+  );
+  assert.equal(fullCat.byId.get('gemini-5-xenon-xhigh')?.leavingSoon, true);
+  const uiOnlyCat = parseAvailableModelsCatalog(
+    {},
+    {
+      defaultOverrideModelConfig: { modelOrAlias: { model: 'MODEL_PLACEHOLDER_M910' } },
+      clientModelSorts: [{ groups: [{ modelLabels: ['Gemini 5 Xenon (XHigh)'] }] }],
+      clientModelConfigs: [
+        { modelId: 'gemini-5-xenon-xhigh', label: 'Gemini 5 Xenon (XHigh)', modelOrAlias: { model: 'MODEL_PLACEHOLDER_M910' } },
+      ],
+    },
+    '2026-11-28T00:05:00Z',
+  );
+  const merged = mergeModelCatalogSnapshots(fullCat.snapshot, uiOnlyCat.snapshot);
+  assert.equal(merged.modelsBySlug['gemini-5-xenon-xhigh'].leavingSoon, false, 'clears removed leavingSoon tag');
+  assert.equal(merged.modelsBySlug['gemini-5-xenon-xhigh'].thinkingLevel, 100, 'preserves thinkingLevel across UI-only merge');
+  assert.equal(merged.modelsBySlug['gemini-5-helium-tiered-high'].retired, undefined, 'never falsely retires GetAvailableModels-only subagent model on UI-only merge');
+});

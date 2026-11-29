@@ -71,7 +71,15 @@ export function validateManifest(manifest, { packageVersion } = {}) {
 /** Returns a list of problems with sidecar.json, which the Language Server launches from. */
 export function validateSidecarConfig(sidecar) {
   if (!isObject(sidecar)) return ['sidecar.json must be a JSON object'];
-  return isNonEmptyString(sidecar.command) ? [] : ['sidecar.json: command is required'];
+  const errors = [];
+  if (!isNonEmptyString(sidecar.command)) errors.push('sidecar.json: command is required');
+  if (Array.isArray(sidecar.agent_permissions?.workspace_uris) && sidecar.agent_permissions.workspace_uris.length > 0) {
+    errors.push('sidecar.json: agent_permissions.workspace_uris must be empty ([])');
+  }
+  if (/Users|[A-Za-z]:\//.test(JSON.stringify(sidecar))) {
+    errors.push('sidecar.json: must not contain machine-local path strings');
+  }
+  return errors;
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] || '').href) {
@@ -93,5 +101,6 @@ if (import.meta.url === pathToFileURL(process.argv[1] || '').href) {
   ];
   for (const e of errors) console.error(e);
   if (errors.length) process.exit(1);
-  console.log(`hub-manifest.json and sidecar.json are valid (${manifest.id} ${manifest.version})`);
+  const logOut = process.env.npm_config_json === 'true' ? console.error : console.log;
+  logOut(`hub-manifest.json and sidecar.json are valid (${manifest.id} ${manifest.version})`);
 }

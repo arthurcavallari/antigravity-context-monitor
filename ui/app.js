@@ -1,26 +1,11 @@
 /** @fileoverview Main frontend controller for the Context Monitor sidecar. */
 (function () {
   const {
-    apiCall,
-    applyTheme,
-    esc,
-    html,
-    setHtml,
-    ensureShellMounted,
-    renderTopHeaderAndTabs,
-    renderSessionOptions,
-    renderTelemetryPillText,
-    renderContextTab,
-    renderMcpBudgetsTab,
-    handleContextClick,
-    handleMcpAction,
-    handleDiagnosticsAction,
-    mergeIncomingLogs,
-    syncDiagnosticsDom,
-    nextPollDelayMs,
-    createVisibilityPoller,
-    focusKeyOf,
-    restoreFocus,
+    apiCall, applyTheme, esc, html, setHtml, ensureShellMounted, renderTopHeaderAndTabs,
+    renderSessionOptions, renderTelemetryPillText, renderContextTab, renderCostTab, renderMcpBudgetsTab,
+    handleContextClick, handleCostClick, handleMcpAction, handleDiagnosticsAction, mergeIncomingLogs,
+    syncDiagnosticsDom, nextPollDelayMs, createVisibilityPoller, focusKeyOf, restoreFocus,
+    captureTabScrolls, restoreTabScrolls,
   } = window.ContextMonitor;
 
   const PULSE_HOLD_MS = 2500;
@@ -28,42 +13,18 @@
   const isFramed = window.parent !== window;
   const appRoot = document.getElementById('app');
   const state = {
-    activeTab: 'context',
-    pinnedCascadeId: '',
-    autoRootCascadeId: '',
+    activeTab: 'context', pinnedCascadeId: '', autoRootCascadeId: '',
     hostCascadeId: window.sidecar?.conversationId || new URLSearchParams(window.location.search).get('conversationId') || (isFramed ? '_new' : ''),
-    workspaceUris: [],
-    subagentsExpanded: false,
-    subagentsShowAll: false,
-    mcpExpanded: false,
-    compactionsExpanded: false,
-    effortFitExpanded: false,
-    culpritsExpanded: false,
-    contextHelpOpen: false,
-    modelProfileOpen: false,
-    openCheckpoints: new Set(),
-    logTailingEnabled: false,
-    logAutoScroll: true,
-    isProgrammaticScroll: false,
-    logBuffer: [],
-    renderedLogCount: 0,
-    isRefreshing: false,
-    syncError: '',
-    diagError: '',
-    pendingDiag: new Set(),
-    pendingMcp: new Set(),
-    lastTotalTokens: null,
-    lastCascadeId: '',
-    lastRootCascadeId: '',
-    lastTokenChangeAt: 0,
-    lastHeaderHtml: '',
-    lastTabHtml: '',
-    lastDiagHeaderHtml: '',
-    lastDiagListsHtml: '',
-    lastOptionsSig: '',
-    isSelectMenuOpen: false,
-    latestData: null,
-    diagData: null,
+    workspaceUris: [], subagentsExpanded: false, subagentsShowAll: false, mcpExpanded: false,
+    compactionsExpanded: false, effortFitExpanded: false, culpritsExpanded: false,
+    contextHelpOpen: false, modelProfileOpen: false,
+    usageLens: 'plan', planUsageStyle: window.ContextMonitor.readPlanStylePref?.() || 'bars', costPlanExpanded: false, costDetailView: 'prompts', costActorsShowAll: false, costCallsShowAll: false, costBreakdownGroup: 'agents', costPromptSort: 'latest', expandedCostTurn: null, prevPrimaryTab: 'context',
+    openCheckpoints: new Set(), logTailingEnabled: false, logAutoScroll: true, isProgrammaticScroll: false,
+    logBuffer: [], renderedLogCount: 0, isRefreshing: false, syncError: '', diagError: '',
+    pendingDiag: new Set(), pendingMcp: new Set(), lastTotalTokens: null,
+    lastCascadeId: '', lastRootCascadeId: '', lastTokenChangeAt: 0,
+    lastHeaderHtml: '', lastTabHtml: '', lastDiagHeaderHtml: '', lastDiagListsHtml: '',
+    lastOptionsSig: '', isSelectMenuOpen: false, latestData: null, diagData: null,
   };
   let telemetrySeq = 0;
   let telemetryInFlight = false;
@@ -91,13 +52,18 @@
     state.pinnedCascadeId = nextPin;
     syncActiveConvId();
     state.openCheckpoints.clear();
+    state.costActorsShowAll = false;
     state.lastTotalTokens = null;
     state.lastOptionsSig = '';
+    const slot = document.getElementById('card-tab-slot');
+    if (slot) slot.scrollTop = 0;
   }
 
-  const computeTabBodyHtml = () => (
-    state.activeTab === 'mcp' ? renderMcpBudgetsTab(state.latestData, state) : renderContextTab(state.latestData, state)
-  );
+  const computeTabBodyHtml = () => {
+    if (state.activeTab === 'mcp') return renderMcpBudgetsTab(state.latestData, state);
+    if (state.activeTab === 'usage') return renderCostTab ? renderCostTab(state.latestData, state) : '';
+    return renderContextTab(state.latestData, state);
+  };
   const showActionMessage = (text, isError = true) => window.ContextMonitor.showToast?.(text, isError, ACTION_MSG_MS);
 
   async function runAction(failureText, path, body) {
@@ -114,6 +80,7 @@
     const target = e?.target?.nodeType === 3 ? e.target.parentElement : e?.target;
     if (!target || typeof target.closest !== 'function') return;
     if (handleContextClick?.(target, state, resetPinTracking, refreshTelemetry, refreshDiagnostics, render)) return;
+    if (state.activeTab === 'usage' && handleCostClick?.(target, state, render)) return;
     if (state.activeTab === 'diagnostics' || target.closest('#diag-export-btn')) {
       await handleDiagnosticsAction?.(target, e, state, runAction, refreshDiagnostics);
       return;
@@ -139,31 +106,23 @@
         );
         setHtml(headerSlot, nextHdr);
         state.lastHeaderHtml = nextHdr;
-        if (restoreTabFocus) {
-          headerSlot.querySelector?.('#tab-nav .agy-toggle-item.active')?.focus?.();
-        } else if (activeHdrId) {
-          document.getElementById(activeHdrId)?.focus?.();
-        }
+        if (restoreTabFocus) headerSlot.querySelector?.('#tab-nav .agy-toggle-item.active')?.focus?.();
+        else if (activeHdrId) document.getElementById(activeHdrId)?.focus?.();
       }
     }
-    tabSlot?.setAttribute?.('aria-labelledby', `tab-${state.activeTab}`);
+    const cardEl = appRoot.querySelector?.('.context-card');
+    cardEl?.setAttribute?.('data-active-tab', state.activeTab);
+    tabSlot?.setAttribute?.('aria-labelledby', state.activeTab === 'diagnostics' ? 'diagnostics-btn' : `tab-${state.activeTab}`);
     if (state.activeTab === 'diagnostics') {
       syncDiagnosticsDom(state);
     } else if (tabSlot) {
       const nextBody = computeTabBodyHtml();
       if (nextBody !== state.lastTabHtml) {
         const focusKey = tabSlot.contains?.(document.activeElement) ? focusKeyOf(document.activeElement) : '';
-        const savedScrolls = new Map();
-        tabSlot.querySelectorAll('.checkpoint-details[data-cp-index]').forEach((det) => {
-          const box = det.querySelector('.checkpoint-summary');
-          if (box && box.scrollTop > 0) savedScrolls.set(det.getAttribute('data-cp-index'), box.scrollTop);
-        });
+        const savedScrolls = captureTabScrolls(tabSlot);
         setHtml(tabSlot, nextBody);
         state.lastTabHtml = nextBody;
-        savedScrolls.forEach((scrollTop, idx) => {
-          const box = tabSlot.querySelector(`.checkpoint-details[data-cp-index="${idx}"] .checkpoint-summary`);
-          if (box) box.scrollTop = scrollTop;
-        });
+        restoreTabScrolls(tabSlot, savedScrolls);
         restoreFocus(tabSlot, focusKey);
       }
     }
@@ -218,13 +177,21 @@
         cascadeId: state.pinnedCascadeId,
         hostCascadeId: state.hostCascadeId,
         workspaceUris: state.workspaceUris,
+        includeSubagentCost: state.activeTab === 'usage',
       });
       if (reqId !== telemetrySeq) return;
       if (data?.theme) applyTheme(data.theme);
       const activeId = data?.session?.cascadeId || '';
       const rootId = data?.subagents?.rootCascadeId || data?.session?.rootConversationId || activeId;
       const totalUsed = data?.context?.totalUsedTokens ?? 0;
-      if (state.lastCascadeId && state.lastCascadeId !== activeId) state.openCheckpoints.clear();
+      if (state.lastCascadeId && state.lastCascadeId !== activeId) {
+        state.openCheckpoints.clear();
+        state.expandedCostTurn = null;
+        state.costCallsShowAll = false;
+        state.costActorsShowAll = false;
+        const slot = document.getElementById('card-tab-slot');
+        if (slot) slot.scrollTop = 0;
+      }
       if (state.lastRootCascadeId && rootId && state.lastRootCascadeId !== rootId) {
         state.subagentsShowAll = false;
       }

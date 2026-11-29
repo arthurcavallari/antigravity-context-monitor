@@ -12,6 +12,7 @@ const UI_SCRIPTS = [
   'components/subagent-drawer.js',
   'components/context-drawers.js',
   'components/context-tab.js',
+  'components/cost-tab.js',
   'components/mcp-budgets-tab.js',
   'components/diagnostics-tab.js',
 ];
@@ -42,15 +43,19 @@ test('section titles are real headings, so screen readers can jump between them'
     root,
     cm.renderTopHeaderAndTabs({ model: { badgeLabel: 'Gemini' }, context: {} }, { activeTab: 'context' }) +
       cm.renderContextTab({ context: { categories: [] }, planUsage: {}, turnInsights: {} }) +
+      cm.renderCostTab({ cost: { callCount: 2, turns: [{ turnNumber: 1, promptSnippet: 'Hi' }] } }) +
       cm.renderMcpBudgetsTab(mcpData) +
       cm.renderDiagnosticsControls(0, {}) +
       cm.renderDiagnosticsLists({}) +
       cm.renderCulpritsDrawer({ topChatSteps: [], promptSections: [] }, 256000, true),
   );
+  assert.ok(root.querySelector('h2.cw-title.cm-sr-only'), 'Context window h2 is screen-reader-only');
   const headings = [...root.querySelectorAll('h2, h3, h4')].map((h) => `${h.tagName} ${h.textContent.trim().split(/\s+/).slice(0, 3).join(' ')}`);
   assert.deepEqual(headings, [
     'H2 Context window',
     'H3 Plan usage',
+    'H3 Session · 2',
+    'H3 Prompts (1)',
     'H3 Context usage',
     'H3 MCP Servers 2',
     'H3 Task Logs Paused',

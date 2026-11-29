@@ -63,6 +63,7 @@ test('launch.mjs exports expected config and repo preserves TIER_1_TELEMETRY in 
     'app.js',
     'core.js',
     'components/context-tab.js',
+    'components/cost-tab.js',
     'components/context-drawers.js',
     'components/subagent-drawer.js',
     'components/mcp-budgets-tab.js',
@@ -86,6 +87,15 @@ test('launch.mjs exports expected config and repo preserves TIER_1_TELEMETRY in 
       assert.equal(src.includes(deadIdentifier), false, `ui/${jsRel} must not contain ${deadIdentifier}`);
     }
   }
+  for (const [relFile, maxLines] of [
+    ['server.mjs', 300],
+    ['lib/mcp-tools.mjs', 85],
+    ['ui/app.js', 300],
+    ['ui/components/cost-tab.js', 350],
+  ]) {
+    const count = readFileSync(join(ROOT_DIR, relFile), 'utf8').split(/\r?\n/).length;
+    assert.ok(count <= maxLines, `${relFile} has ${count} lines, exceeding ceiling ${maxLines}`);
+  }
 });
 
 test('StateSync mutators, /api/notify, and /mcp tools including conversation_id scoping', async () => {
@@ -106,7 +116,24 @@ test('StateSync mutators, /api/notify, and /mcp tools including conversation_id 
       },
       fetchTelemetry: async (opts) => {
         calls.push({ fn: 'fetchFullTelemetry', opts });
-        return { session: { cascadeId: opts.hostCascadeId || opts.cascadeId || 'default' }, context: { totalUsedTokens: 512 } };
+        return {
+          session: { cascadeId: opts.hostCascadeId || opts.cascadeId || 'default', title: 'Test Session' },
+          context: { totalUsedTokens: 512 },
+          cost: {
+            callCount: 3,
+            totalTokens: 12000,
+            totalCostUsd: 0.08,
+            formattedTotalCost: '$0.08',
+            totalCredits: 15,
+            totalCreditsCostUsd: 0.15,
+            formattedCreditsCost: '~$0.15',
+            durationFormatted: '3m',
+            billing: { isCustom: false, fiveHourLeftPct: 70, weeklyLeftPct: 80 },
+            markdownReport: '### Session Usage Summary\n\n- Total Production Tokens (`Main`): **12,000**',
+            breakdownRows: [{ key: 'Main::carbon', label: 'Gemini 4 Carbon', calls: 3, costUsd: 0.08 }],
+            rollup: { chatCount: 1, todayCostUsd: 0.08, sevenDayCostUsd: 0.42, sevenDayCredits: 15 },
+          },
+        };
       },
       mutators: {
         'mcp-toggle': async (p) => {
@@ -163,11 +190,23 @@ test('StateSync mutators, /api/notify, and /mcp tools including conversation_id 
 
     const listRes = await callMcp({ jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} });
     const toolNames = listRes.result.tools.map((t) => t.name);
-    for (const expected of ['get_context_telemetry', 'toggle_mcp_server', 'refresh_mcp_servers', 'set_ai_credits_overage', 'restart_sidecar', 'close_terminal']) {
+    for (const expected of ['get_context_telemetry', 'get_usage_report', 'toggle_mcp_server', 'refresh_mcp_servers', 'set_ai_credits_overage', 'restart_sidecar', 'close_terminal']) {
       assert.ok(toolNames.includes(expected), `Missing MCP tool ${expected}`);
     }
     assert.ok(listRes.result.tools.find((t) => t.name === 'restart_sidecar').inputSchema.properties.sidecarId);
     assert.ok(listRes.result.tools.find((t) => t.name === 'close_terminal').inputSchema.properties.terminalId);
+
+    const usageRes = await callMcp({
+      jsonrpc: '2.0', id: 29, method: 'tools/call',
+      params: { name: 'get_usage_report', arguments: {}, _meta: { [MCP_CONV_META_KEY]: 'conv-usage-99' } },
+    });
+    const parsedUsage = JSON.parse(usageRes.result.content[0].text);
+    assert.equal(parsedUsage.cascadeId, 'conv-usage-99');
+    assert.match(parsedUsage.markdown, /### Session Usage Summary/);
+    assert.equal(parsedUsage.totals.callCount, 3);
+    assert.equal(parsedUsage.totals.formattedCreditsCost, '~$0.15');
+    assert.equal(parsedUsage.billing.isCustom, false);
+    assert.equal(parsedUsage.rollup.sevenDayCredits, 15);
 
     const callRes = await callMcp({
       jsonrpc: '2.0', id: 3, method: 'tools/call',
@@ -259,4 +298,66 @@ test('SSE /api/events stream broadcasts live mutations, /shell.css serves AGY to
     assert.equal(existsSync(infoPath), false);
     rmSync(tmpRoot, { recursive: true, force: true });
   }
+});
+
+test('createSidecarAppInstance replaces SidecarApp synchronous /_sidecar/* execFileSync routes with bounded async handlers', async () => {
+  const { createSidecarAppInstance } = await import('../lib/constants.mjs');
+  const calls = [];
+  let releaseMeta;
+  const hungMeta = new Promise((r) => {
+    releaseMeta = r;
+  });
+
+  class MockSdkSidecarApp {
+    #apis = new Map();
+    config = { projectId: 'proj-cm' };
+    page() {}
+    api(p, fn) {
+      this.#apis.set(p, fn);
+    }
+    getHandler(p) {
+      return this.#apis.get(p);
+    }
+    async run() {
+      this.api('/_sidecar/send-message', () => {
+        throw new Error('sync send-message must not execute');
+      });
+      this.api('/_sidecar/new-conversation', () => {
+        throw new Error('sync new-conversation must not execute');
+      });
+      this.api('/_sidecar/get-conversation-metadata', () => {
+        throw new Error('sync get-conversation-metadata must not execute');
+      });
+      return null;
+    }
+  }
+
+  const inst = createSidecarAppInstance(
+    { SidecarApp: MockSdkSidecarApp },
+    {
+      runAgentApi: (args, opts) => {
+        calls.push({ args, opts });
+        if (args[1] === '625b6ec7-65a2-4f77-ab5c-c97aabcf5f53') return hungMeta;
+        return Promise.resolve({
+          response: { conversationMetadata: { metadata: { projectId: 'proj-cm-ok' } } },
+        });
+      },
+    }
+  );
+  await inst.run();
+
+  const getMeta = inst.getHandler('/_sidecar/get-conversation-metadata');
+  assert.deepEqual(await getMeta({ conversationId: '_new' }), {});
+  assert.equal(calls.length, 0);
+
+  let ticked = false;
+  const pending = getMeta({ conversationId: '625b6ec7-65a2-4f77-ab5c-c97aabcf5f53' });
+  await new Promise((r) => setImmediate(() => {
+    ticked = true;
+    r();
+  }));
+  assert.equal(ticked, true);
+  assert.equal(calls[0].opts.timeoutMs, 3500);
+  releaseMeta({ error: 'timed out' });
+  assert.deepEqual(await pending, { error: 'timed out' });
 });

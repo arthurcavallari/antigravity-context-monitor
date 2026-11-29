@@ -2,7 +2,7 @@
 (function () {
   const cm = (window.ContextMonitor = window.ContextMonitor || {});
   const { esc, icon, html, rawHtml, setHtml, switchHtml } = cm;
-  const TABS = [['context', 'Context'], ['mcp', 'MCP & Budgets'], ['diagnostics', 'Diagnostics']];
+  const TABS = [['context', 'Context'], ['usage', 'Usage'], ['mcp', 'Tools']];
   // Antigravity colors quota by what's left: red below 10%, yellow below 25%, green otherwise.
   const quotaLevel = (remainingPct) => (remainingPct < 10 ? 'danger' : remainingPct < 25 ? 'warn' : 'ok');
   const DRAWER_TOGGLES = {
@@ -16,12 +16,53 @@
     '#culprits-collapse-toggle': 'culpritsExpanded',
   };
 
+  function hasDiagnosticsAlert(state = {}) {
+    if (state.diagError) return true;
+    const sidecars = state.diagData?.sidecars;
+    if (Array.isArray(sidecars) && sidecars.some((s) => s?.isErrored || s?.lastError || s?.healthy === false)) {
+      return true;
+    }
+    return Array.isArray(state.logBuffer) && state.logBuffer.some((l) => l?.level === 'error');
+  }
+
   function handleContextClick(target, state, resetPinTracking, refreshTelemetry, refreshDiagnostics, render) {
+    if (target.closest('#diagnostics-btn')) {
+      if (state.activeTab === 'diagnostics') {
+        state.activeTab = state.prevPrimaryTab || 'context';
+      } else {
+        state.prevPrimaryTab = state.activeTab || 'context';
+        state.activeTab = 'diagnostics';
+      }
+      state.lastTabHtml = '';
+      const slot = typeof document !== 'undefined' ? document.getElementById?.('card-tab-slot') : null;
+      if (slot) slot.scrollTop = 0;
+      if (state.activeTab === 'diagnostics') refreshDiagnostics();
+      else if (state.activeTab === 'usage') refreshTelemetry(false, true);
+      render();
+      return true;
+    }
     const tabBtn = target.closest('.agy-toggle-item');
     if (tabBtn) {
-      state.activeTab = tabBtn.getAttribute('data-tab') || 'context';
+      const nextTab = tabBtn.getAttribute('data-tab') || 'context';
+      const tabChanged = nextTab !== state.activeTab;
+      const enteringUsage = nextTab === 'usage' && state.activeTab !== 'usage';
+      if (nextTab !== 'diagnostics') state.prevPrimaryTab = nextTab;
+      state.activeTab = nextTab;
       state.lastTabHtml = '';
+      if (tabChanged) {
+        const slot = typeof document !== 'undefined' ? document.getElementById?.('card-tab-slot') : null;
+        if (slot) slot.scrollTop = 0;
+      }
       if (state.activeTab === 'diagnostics') refreshDiagnostics();
+      if (enteringUsage) refreshTelemetry(false, true);
+      render();
+      return true;
+    }
+    const planStyleBtn = target.closest('[data-plan-style]');
+    if (planStyleBtn) {
+      const nextStyle = planStyleBtn.getAttribute('data-plan-style') === 'rings' ? 'rings' : 'bars';
+      state.planUsageStyle = nextStyle;
+      cm.writePlanStylePref?.(nextStyle);
       render();
       return true;
     }
@@ -161,7 +202,7 @@
     return html`
       <header class="cw-header">
         <div class="cw-title-group">
-          <h2 class="cw-title">Context window</h2>
+          <h2 class="cw-title cm-sr-only">Context window</h2>
           <button
             type="button"
             id="model-badge-btn"
@@ -196,6 +237,15 @@
             : ''}
           <button
             type="button"
+            id="diagnostics-btn"
+            data-tab="diagnostics"
+            class="agy-icon-btn diag-hdr-btn ${activeTab === 'diagnostics' ? 'active' : ''}${hasDiagnosticsAlert(state) ? ' has-alert' : ''}"
+            aria-label="Diagnostics"
+            aria-pressed="${activeTab === 'diagnostics' ? 'true' : 'false'}"
+            title="${hasDiagnosticsAlert(state) ? 'Diagnostics (attention needed)' : 'Diagnostics: logs, terminals & sidecars'}"
+          >${icon('terminal', 14)}${hasDiagnosticsAlert(state) ? html`<span class="diag-alert-dot" aria-hidden="true"></span>` : ''}</button>
+          <button
+            type="button"
             id="refresh-btn"
             class="agy-icon-btn ${state.isRefreshing ? 'spinning' : ''}"
             aria-label="Refresh telemetry"
@@ -220,10 +270,10 @@
             role="tab"
             aria-selected="${activeTab === id ? 'true' : 'false'}"
             aria-controls="card-tab-slot"
-            tabindex="${activeTab === id ? '0' : '-1'}"
+            tabindex="${activeTab === id ? '0' : (activeTab === 'diagnostics' && id === (state.prevPrimaryTab || 'context') ? '0' : '-1')}"
             class="agy-toggle-item ${activeTab === id ? 'active' : ''}"
             data-tab="${id}"
-            title="${label}"
+            title="${id === 'mcp' ? 'Tools, Skills & MCP Budgets' : label}"
           ><span class="tab-label">${label}</span></button>
         `)}
       </agy-toggle-group>
@@ -296,7 +346,8 @@
     `;
   }
 
-  function renderPlanUsageSection(planUsage = {}) {
+  function renderPlanUsageSection(planUsage = {}, planStyle = 'bars') {
+    const useRings = planStyle === 'rings';
     const rawGroups = Array.isArray(planUsage.groups) && planUsage.groups.length > 0
       ? planUsage.groups
       : [{
@@ -310,8 +361,38 @@
       const isAct = grp.id === planUsage.activeGroupId;
       const fh = grp.fiveHour || {};
       const wk = grp.weekly || {};
-      const fhFill = Math.max(0, Math.min(100, fh.effectivePct ?? fh.remainingPct ?? 0));
-      const wkFill = Math.max(0, Math.min(100, wk.remainingPct ?? 0));
+      const fhFill = Math.max(0, Math.min(100, Math.round(Number(fh.effectivePct ?? fh.remainingPct ?? 0))));
+      const wkFill = Math.max(0, Math.min(100, Math.round(Number(wk.remainingPct ?? 0))));
+      if (useRings) {
+        const fhRst = cm.extractQuotaResetShort ? cm.extractQuotaResetShort(fh) : '';
+        const wkRst = cm.extractQuotaResetShort ? cm.extractQuotaResetShort(wk) : '';
+        const fhSub = fh.disabled && wkFill === 0
+          ? (fh.statusText || 'Paused')
+          : (fhRst ? (fhRst === 'now' ? 'Resets now' : `Resets in ${fhRst}`) : (fh.statusText || '—'));
+        const wkSub = wkRst ? (wkRst === 'now' ? 'Resets now' : `Resets in ${wkRst}`) : (wk.statusText || '—');
+        return html`
+          <div class="quota-group-card">
+            <div class="quota-row">
+              <span class="quota-label">${esc(grp.displayName)}</span>
+              ${isAct ? html`<span class="agy-badge active"><span class="agy-badge-dot"></span>Active</span>` : ''}
+            </div>
+            <div class="quota-ring-row">
+              <div class="quota-ring-info">
+                <span class="quota-ring-title">5-hour limit</span>
+                <span class="quota-meta">${esc(fhSub)}</span>
+              </div>
+              <div class="quota-ring-stat"><span>${esc(fhFill)}%</span>${cm.quotaRingHtml ? cm.quotaRingHtml(fhFill, 22, 2.6) : ''}</div>
+            </div>
+            <div class="quota-ring-row">
+              <div class="quota-ring-info">
+                <span class="quota-ring-title">Weekly limit</span>
+                <span class="quota-meta">${esc(wkSub)}</span>
+              </div>
+              <div class="quota-ring-stat"><span>${esc(wkFill)}%</span>${cm.quotaRingHtml ? cm.quotaRingHtml(wkFill, 22, 2.6) : ''}</div>
+            </div>
+          </div>
+        `;
+      }
       return html`
         <div class="quota-group-card">
           <div class="quota-row">
@@ -345,7 +426,13 @@
 
     return html`
       <div class="plan-section">
-        <div class="plan-header"><h3 class="plan-title">Plan usage</h3></div>
+        <div class="plan-header">
+          <h3 class="plan-title">Plan usage</h3>
+          <div class="cost-sort-bar" role="group" aria-label="Plan usage style">
+            <button type="button" id="plan-style-bars" class="cost-sort-btn ${!useRings ? 'active' : ''}" data-plan-style="bars" aria-pressed="${!useRings ? 'true' : 'false'}" title="Show horizontal quota bars">Bars</button>
+            <button type="button" id="plan-style-rings" class="cost-sort-btn ${useRings ? 'active' : ''}" data-plan-style="rings" aria-pressed="${useRings ? 'true' : 'false'}" title="Show native circular quota rings">Rings</button>
+          </div>
+        </div>
         ${planUsage.customModel
           ? html`<div class="plan-note">This conversation uses a custom model. Its requests go to your own provider and don't count against these limits.</div>`
           : ''}
@@ -434,7 +521,7 @@
       </div>
       ${renderPerfStrip(perf, compaction)}
       <div class="section-divider"></div>
-      ${renderPlanUsageSection(planUsage)}
+      ${renderPlanUsageSection(planUsage, uiState.planUsageStyle === 'rings' ? 'rings' : 'bars')}
     `;
   }
 

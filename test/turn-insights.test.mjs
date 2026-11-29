@@ -188,7 +188,7 @@ test('describeChatStep and enrichSubagentsFromParentSteps attribute INVOKE_SUBAG
       invokeSubagent: {
         subagents: [
           {
-            typeName: 'argon-840k',
+            typeName: 'code-auditor',
             role: 'Deep Auditor',
             initialPrompt: 'Inspect all files in lib/ and verify RPC caching invariants.',
           },
@@ -205,7 +205,7 @@ test('describeChatStep and enrichSubagentsFromParentSteps attribute INVOKE_SUBAG
   const spawnDesc = describeChatStep('Step 1 (INVOKE_SUBAGENT)', steps);
   assert.deepEqual(spawnDesc, {
     name: 'Step 1 (INVOKE_SUBAGENT)',
-    label: 'Spawned argon-840k (Deep Auditor)',
+    label: 'Spawned code-auditor (Deep Auditor)',
     stepRef: '#1',
     badge: 'Subagent',
     subagentId: subUuid,
@@ -214,7 +214,7 @@ test('describeChatStep and enrichSubagentsFromParentSteps attribute INVOKE_SUBAG
   const replyDesc = describeChatStep('Step 2 (SYSTEM_MESSAGE)', steps);
   assert.deepEqual(replyDesc, {
     name: 'Step 2 (SYSTEM_MESSAGE)',
-    label: 'Subagent reply: argon-840k',
+    label: 'Subagent reply: code-auditor',
     stepRef: '#2',
     badge: 'Subagent',
     subagentId: subUuid,
@@ -235,7 +235,7 @@ test('describeChatStep and enrichSubagentsFromParentSteps attribute INVOKE_SUBAG
     {
       totalCount: 1,
       runningCount: 0,
-      items: [{ cascadeId: subUuid, typeName: 'argon-840k', role: 'Deep Auditor' }],
+      items: [{ cascadeId: subUuid, typeName: 'code-auditor', role: 'Deep Auditor' }],
     },
     steps,
     breakdownGroups
@@ -282,7 +282,7 @@ test('groupIntoUserTurns and extractPromptSnippet segment subagent turns on inco
 
   assert.equal(
     extractPromptSnippet(subagentSteps[0]),
-    'Scan lib/session-resolver.mjs for…'
+    'Scan lib/session-resolver.mjs for subagent fields'
   );
   assert.equal(extractPromptSnippet(subagentSteps[3]), 'Verify UI escaping now');
 
@@ -438,5 +438,110 @@ test('extractSkillInjectionMetrics parses <!-- skillInjection: {...} --> markers
   assert.equal(dedupInsights.budgets.skills.used, dedupRes.estimatedTokens);
   assert.ok(dedupInsights.budgets.skills.pct > 0);
 });
+
+test('extractTurnPerformanceAndBudgets reads 2.35+ split TokenType groups for skills, rules, and prompt culprits', () => {
+  const generatorMetadataList = [
+    {
+      plannerConfig: { customizationTokenBudget: 20000, rulesTokenBudget: 20000 },
+      chatModel: {
+        usage: { inputTokens: '15000', cacheReadTokens: '105156', outputTokens: '420' },
+        chatStartMetadata: {
+          startStepIndex: 0,
+          contextWindowMetadata: {
+            estimatedTokensUsed: 120156,
+            tokenBreakdown: {
+              groups: [
+                {
+                  source: 'TOKEN_SOURCE_SYSTEM',
+                  name: 'Unspecified',
+                  numTokens: 99,
+                  children: [{ name: 'Identity', numTokens: 99 }],
+                },
+                {
+                  type: 'TOKEN_TYPE_SYSTEM_PROMPT',
+                  source: 'TOKEN_SOURCE_SYSTEM',
+                  numTokens: 3742,
+                  children: [
+                    { name: 'artifacts', numTokens: 1329 },
+                    { name: 'guidelines', numTokens: 365 },
+                    { name: 'work_efficiently', numTokens: 330 },
+                    { name: 'communication_style', numTokens: 427 },
+                    { name: 'slash_commands', numTokens: 613 },
+                    { name: 'messaging', numTokens: 293 },
+                    { name: 'user_information', numTokens: 220 },
+                    { name: 'conversation_transcript', numTokens: 165 },
+                  ],
+                },
+                {
+                  type: 'TOKEN_TYPE_MCP_TOOLS',
+                  source: 'TOKEN_SOURCE_SYSTEM',
+                  numTokens: 1646,
+                  children: [{ name: 'mcp_servers', numTokens: 1646 }],
+                },
+                {
+                  type: 'TOKEN_TYPE_SUBAGENTS',
+                  source: 'TOKEN_SOURCE_SYSTEM',
+                  numTokens: 3113,
+                  children: [{ name: 'subagents', numTokens: 3113 }],
+                },
+                {
+                  type: 'TOKEN_TYPE_SKILLS',
+                  source: 'TOKEN_SOURCE_SYSTEM',
+                  numTokens: 12680,
+                  children: [{ name: 'skills', numTokens: 12680 }],
+                },
+                {
+                  type: 'TOKEN_TYPE_WORKFLOWS',
+                  source: 'TOKEN_SOURCE_SYSTEM',
+                  numTokens: 320,
+                },
+                {
+                  type: 'TOKEN_TYPE_PLUGINS',
+                  source: 'TOKEN_SOURCE_SYSTEM',
+                  numTokens: 1633,
+                  children: [{ name: 'featured_plugins', numTokens: 1633 }],
+                },
+                {
+                  type: 'TOKEN_TYPE_RULES',
+                  source: 'TOKEN_SOURCE_SYSTEM',
+                  numTokens: 1763,
+                  children: [{ name: 'user_rules', numTokens: 1763 }],
+                },
+                {
+                  type: 'TOKEN_TYPE_TOOLS',
+                  source: 'TOKEN_SOURCE_SYSTEM',
+                  numTokens: 10895,
+                  children: [{ name: 'read_file', numTokens: 254 }],
+                },
+                {
+                  type: 'TOKEN_TYPE_CHAT_MESSAGES',
+                  numTokens: 84265,
+                  children: [{ name: '0: USER_INPUT', numTokens: 400 }],
+                },
+              ],
+            },
+          },
+        },
+      },
+    },
+  ];
+
+  const insights = extractTurnPerformanceAndBudgets(generatorMetadataList, {}, []);
+  assert.equal(insights.budgets.skills.used, 13000);
+  assert.equal(insights.budgets.skills.formattedUsed, '13.0k');
+  assert.equal(insights.budgets.skills.formattedPct, '65.0%');
+  assert.equal(insights.budgets.rules.used, 1763);
+  assert.equal(insights.budgets.rules.formattedUsed, '1.8k');
+  assert.equal(insights.budgets.rules.formattedPct, '8.8%');
+  assert.equal(insights.culprits.promptTotalTokens, 24996);
+  assert.equal(insights.culprits.promptSections[0].name, 'skills');
+  assert.equal(insights.culprits.promptSections[0].label, 'Installed Skills Catalog');
+  assert.equal(insights.culprits.promptSections[1].name, 'subagents');
+  assert.equal(insights.culprits.promptSections[2].name, 'user_rules');
+  assert.equal(insights.culprits.promptSections[3].name, 'mcp_servers');
+  assert.equal(insights.culprits.promptSections[4].name, 'featured_plugins');
+  assert.equal(insights.culprits.promptSections[4].label, 'Featured Marketplace Plugins');
+});
+
 
 

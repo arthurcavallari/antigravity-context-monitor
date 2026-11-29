@@ -189,4 +189,13 @@ test('cold Onyx Dark defaults resolve #070708/#2F71E3 and mark data-newux-theme=
   coreWithBody({ themeType: 'dark', cssVariables: { '--background': '#070709', '--foreground': '#FFFFFF' } });
   assert.equal(bodyAttrs.get('data-newux-theme'), 'onyx');
   assert.equal(typeof applyTheme, 'function');
+
+  // Native <select> popup regression: .session-select and <option>/<optgroup> must use opaque color-mix
+  // over --cm-bg rather than translucent --cm-secondary (which Chromium composites over a white popup base).
+  assert.match(css, /:root\s*\{[^}]*color-scheme:\s*dark;/);
+  assert.match(css, /\[data-theme='light'\]\s*\{[^}]*color-scheme:\s*light;/);
+  assert.match(css, /--cm-select-bg:\s*color-mix\(in srgb,\s*var\(--cm-text\)\s*12%,\s*var\(--cm-bg\)\)/);
+  assert.match(css, /\.session-select\s*\{[^}]*background-color:\s*var\(--cm-select-bg\);/);
+  assert.doesNotMatch(css, /\.session-select\s*\{[^}]*var\(--cm-secondary\)/);
+  assert.match(css, /select :is\(option, optgroup\)\s*\{\s*background-color:\s*var\(--cm-select-menu\);\s*color:\s*var\(--cm-text\);\s*\}/);
 });
