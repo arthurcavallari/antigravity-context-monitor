@@ -55,7 +55,7 @@
     "node": ">=20.13.0"
   },
   "dependencies": {
-    "antigravity-sidecar-kit": "^1.10.0"
+    "antigravity-sidecar-kit": "^1.11.1"
   },
   "devDependencies": {
     "linkedom": "^0.18.15"
@@ -65,6 +65,8 @@
     "setup": "node setup.mjs",
     "uninstall": "node setup.mjs --uninstall",
     "test": "node --test test/*.test.mjs",
+    "test:pack": "agy-sidecar-kit pack-smoke",
+    "prepare": "git config core.hooksPath .githooks || true",
     "prepack": "node scripts/validate-manifest.mjs",
     "prepublishOnly": "npm test",
     "validate:manifest": "node scripts/validate-manifest.mjs"

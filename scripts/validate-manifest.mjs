@@ -10,6 +10,7 @@
 import { readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { hasMachineLocalPath } from 'antigravity-sidecar-kit/scanner';
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const SEMVER = /^\d+\.\d+\.\d+(?:-[0-9a-z.-]+)?$/i;
@@ -73,10 +74,20 @@ export function validateSidecarConfig(sidecar) {
   if (!isObject(sidecar)) return ['sidecar.json must be a JSON object'];
   const errors = [];
   if (!isNonEmptyString(sidecar.command)) errors.push('sidecar.json: command is required');
-  if (Array.isArray(sidecar.agent_permissions?.workspace_uris) && sidecar.agent_permissions.workspace_uris.length > 0) {
+  const hasWsUris = [
+    sidecar.agent_permissions?.workspace_uris,
+    sidecar.agentPermissions?.workspaceUris,
+    sidecar.agent_permissions?.workspaceUris,
+    sidecar.agentPermissions?.workspace_uris,
+  ].some((u) => (Array.isArray(u) ? u.length > 0 : Boolean(u)));
+  if (hasWsUris) {
     errors.push('sidecar.json: agent_permissions.workspace_uris must be empty ([])');
   }
-  if (/Users|[A-Za-z]:\//.test(JSON.stringify(sidecar))) {
+  const rawSidecar = JSON.stringify(sidecar);
+  if (
+    hasMachineLocalPath(rawSidecar) ||
+    /file:\/\/\//i.test(rawSidecar.replace(/https?:\/\/[^\s"'`<>\\]+/gi, ''))
+  ) {
     errors.push('sidecar.json: must not contain machine-local path strings');
   }
   return errors;
