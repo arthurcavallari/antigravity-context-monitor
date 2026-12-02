@@ -7,19 +7,35 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { validateManifest, validateSidecarConfig } from '../scripts/validate-manifest.mjs';
 
+const GIT_ENV_KEYS = [
+  'GIT_DIR',
+  'GIT_WORK_TREE',
+  'GIT_INDEX_FILE',
+  'GIT_COMMON_DIR',
+  'GIT_OBJECT_DIRECTORY',
+  'GIT_ALTERNATE_OBJECT_DIRECTORIES',
+];
+
+function stripGitEnv(baseEnv = process.env) {
+  const next = { ...baseEnv };
+  for (const k of GIT_ENV_KEYS) delete next[k];
+  return next;
+}
+
 const REPO_ROOT = fileURLToPath(new URL('..', import.meta.url));
 const read = (file) => JSON.parse(readFileSync(new URL(`../${file}`, import.meta.url), 'utf8'));
 const readCommitted = (file, { cwd = REPO_ROOT, env = process.env } = {}) => {
   if (env.CI) return JSON.parse(readFileSync(join(cwd, file), 'utf8'));
+  const execEnv = stripGitEnv(process.env);
   let raw;
   try {
     const staged = execFileSync(
       'git',
       ['diff', '--cached', '--name-only', '--diff-filter=ACMR', '--', file],
-      { cwd, encoding: 'utf8' }
+      { cwd, env: execEnv, encoding: 'utf8' }
     ).trim();
     const ref = staged ? `:${file}` : `HEAD:${file}`;
-    raw = execFileSync('git', ['show', ref], { cwd, encoding: 'utf8' });
+    raw = execFileSync('git', ['show', ref], { cwd, env: execEnv, encoding: 'utf8' });
   } catch {
     return JSON.parse(readFileSync(join(cwd, file), 'utf8'));
   }
@@ -65,6 +81,14 @@ describe('hub-manifest.json validation', () => {
     );
     assert.match(
       validateSidecarConfig({ command: 'node', agentPermissions: { workspaceUris: ['workspace-a'] } }).join('\n'),
+      /workspace_uris must be empty/
+    );
+    assert.match(
+      validateSidecarConfig({
+        command: 'node',
+        agent_permissions: { workspace_uris: [] },
+        agentPermissions: { workspaceUris: ['workspace-a'] },
+      }).join('\n'),
       /workspace_uris must be empty/
     );
     assert.deepEqual(
@@ -131,7 +155,10 @@ describe('hub-manifest.json validation', () => {
         chmodSync(dest, 0o755);
       }
 
-      const git = (...args) => execFileSync('git', args, { cwd: tmpRepo, encoding: 'utf8' });
+      const cleanGitEnv = stripGitEnv(process.env);
+      delete cleanGitEnv.CI;
+      const git = (...args) =>
+        execFileSync('git', args, { cwd: tmpRepo, env: cleanGitEnv, encoding: 'utf8' });
       git('init');
       git('config', 'core.autocrlf', 'false');
       git('config', 'user.email', 'dev@example.com');
@@ -161,7 +188,10 @@ describe('hub-manifest.json validation', () => {
           agent_permissions: { workspace_uris: ['file:///Users/dev/secret'] },
         }, null, 2)
       );
-      assert.deepEqual(validateSidecarConfig(readCommitted('sidecar.json', { cwd: tmpRepo, env: {} })), []);
+      assert.deepEqual(
+        validateSidecarConfig(readCommitted('sidecar.json', { cwd: tmpRepo, env: cleanGitEnv })),
+        []
+      );
 
       // Committing another file succeeds while sidecar.json is unstaged-dirty
       writeFileSync(join(tmpRepo, 'notes.txt'), 'v2\n');
@@ -170,10 +200,14 @@ describe('hub-manifest.json validation', () => {
 
       // Staging dirty sidecar.json is caught by readCommitted and blocked by .githooks/pre-commit
       git('add', 'sidecar.json');
-      assert.notDeepEqual(validateSidecarConfig(readCommitted('sidecar.json', { cwd: tmpRepo, env: {} })), []);
+      assert.notDeepEqual(
+        validateSidecarConfig(readCommitted('sidecar.json', { cwd: tmpRepo, env: cleanGitEnv })),
+        []
+      );
 
       const blocked = spawnSync('git', ['commit', '-m', 'should fail on staged dirty sidecar.json'], {
         cwd: tmpRepo,
+        env: cleanGitEnv,
         encoding: 'utf8',
       });
       assert.notEqual(blocked.status, 0);

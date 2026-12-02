@@ -74,12 +74,13 @@ export function validateSidecarConfig(sidecar) {
   if (!isObject(sidecar)) return ['sidecar.json must be a JSON object'];
   const errors = [];
   if (!isNonEmptyString(sidecar.command)) errors.push('sidecar.json: command is required');
-  const wsUris =
-    sidecar.agent_permissions?.workspace_uris ??
-    sidecar.agentPermissions?.workspaceUris ??
-    sidecar.agent_permissions?.workspaceUris ??
-    sidecar.agentPermissions?.workspace_uris;
-  if (Array.isArray(wsUris) ? wsUris.length > 0 : Boolean(wsUris)) {
+  const hasWsUris = [
+    sidecar.agent_permissions?.workspace_uris,
+    sidecar.agentPermissions?.workspaceUris,
+    sidecar.agent_permissions?.workspaceUris,
+    sidecar.agentPermissions?.workspace_uris,
+  ].some((u) => (Array.isArray(u) ? u.length > 0 : Boolean(u)));
+  if (hasWsUris) {
     errors.push('sidecar.json: agent_permissions.workspace_uris must be empty ([])');
   }
   const rawSidecar = JSON.stringify(sidecar);

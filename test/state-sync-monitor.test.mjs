@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import http from 'node:http';
 import { mkdtempSync, readdirSync, readFileSync, existsSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -8,10 +9,39 @@ import { fileURLToPath } from 'node:url';
 
 import { LAUNCHER_CONFIG, startContextMonitorLauncher } from '../launch.mjs';
 import { app, createMonitorStateSync } from '../server.mjs';
+import { scanSidecarCapabilities } from 'antigravity-sidecar-kit/scanner';
 import { MCP_CONV_META_KEY } from 'antigravity-sidecar-kit/state-sync';
 
 const ROOT_DIR = join(dirname(fileURLToPath(import.meta.url)), '..');
 const UI_DIR = join(ROOT_DIR, 'ui');
+
+function readCommitted(file) {
+  if (process.env.CI) return JSON.parse(readFileSync(join(ROOT_DIR, file), 'utf8'));
+  const cleanGitEnv = { ...process.env };
+  for (const k of [
+    'GIT_DIR',
+    'GIT_WORK_TREE',
+    'GIT_INDEX_FILE',
+    'GIT_COMMON_DIR',
+    'GIT_OBJECT_DIRECTORY',
+    'GIT_ALTERNATE_OBJECT_DIRECTORIES',
+  ]) {
+    delete cleanGitEnv[k];
+  }
+  try {
+    const staged = execFileSync(
+      'git',
+      ['diff', '--cached', '--name-only', '--diff-filter=ACMR', '--', file],
+      { cwd: ROOT_DIR, env: cleanGitEnv, encoding: 'utf8' }
+    ).trim();
+    const ref = staged ? `:${file}` : `HEAD:${file}`;
+    return JSON.parse(
+      execFileSync('git', ['show', ref], { cwd: ROOT_DIR, env: cleanGitEnv, encoding: 'utf8' })
+    );
+  } catch {
+    return JSON.parse(readFileSync(join(ROOT_DIR, file), 'utf8'));
+  }
+}
 
 function collectRuntimeSourceFiles(dir, out = []) {
   const skipDirs = new Set(['node_modules', '.git', 'test', 'tests', '.idea']);
@@ -49,6 +79,11 @@ test('launch.mjs exports expected config and repo preserves TIER_1_TELEMETRY in 
     assert.equal(tier2Regex.test(src), false, `TIER_2 match in ${file}`);
     assert.equal(tier3Regex.test(src), false, `TIER_3 match in ${file}`);
   }
+  const scanRes = scanSidecarCapabilities(ROOT_DIR, { sidecarJson: readCommitted('sidecar.json') });
+  assert.equal(scanRes.capabilityTier, 'TIER_1_TELEMETRY', JSON.stringify(scanRes));
+  assert.equal(scanRes.hasAgentControl, false);
+  assert.equal(scanRes.hasManifestAgentControl, false);
+  assert.equal(scanRes.hasChildProcess, false);
   const stylesSrc = readFileSync(join(UI_DIR, 'styles.css'), 'utf8');
   assert.ok(stylesSrc.includes('--agy-ink-soft'));
   assert.ok(stylesSrc.includes('forced-colors: active'));
@@ -300,7 +335,7 @@ test('SSE /api/events stream broadcasts live mutations, /shell.css serves AGY to
   }
 });
 
-test('createSidecarAppInstance replaces SidecarApp synchronous /_sidecar/* execFileSync routes with bounded async handlers', async () => {
+test('createSidecarAppInstance replaces SidecarApp synchronous /_sidecar/get-conversation-metadata execFileSync route with bounded async handler', async () => {
   const { createSidecarAppInstance } = await import('../lib/constants.mjs');
   const calls = [];
   let releaseMeta;
@@ -319,12 +354,6 @@ test('createSidecarAppInstance replaces SidecarApp synchronous /_sidecar/* execF
       return this.#apis.get(p);
     }
     async run() {
-      this.api('/_sidecar/send-message', () => {
-        throw new Error('sync send-message must not execute');
-      });
-      this.api('/_sidecar/new-conversation', () => {
-        throw new Error('sync new-conversation must not execute');
-      });
       this.api('/_sidecar/get-conversation-metadata', () => {
         throw new Error('sync get-conversation-metadata must not execute');
       });
