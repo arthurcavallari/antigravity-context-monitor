@@ -546,7 +546,8 @@ test('Nov 30 sunset (4 Argon & 3.8 Flash): prefers 4 Carbon & 4 Hydrogen wheneve
   const { analyzeModelAndEffortFit } = await import('../lib/effort-advisor.mjs');
 
   const emptyCat = hydrateCatalogFromSnapshot({});
-  assert.equal(emptyCat.families.geminiFlagship, '4 Carbon', 'cold empty catalog defaults geminiFlagship to 4 Carbon');
+  assert.equal(emptyCat.families.geminiFlagship, '4 Neon', 'cold empty catalog defaults geminiFlagship to 4 Neon');
+  assert.equal(emptyCat.families.geminiTopEffort, 'XHigh', 'cold empty catalog defaults geminiTopEffort to XHigh');
   assert.equal(emptyCat.families.geminiFast, '4 Hydrogen', 'cold empty catalog defaults geminiFast to 4 Hydrogen');
 
   const mixedAvail = {
@@ -599,7 +600,7 @@ test('Nov 30 sunset (4 Argon & 3.8 Flash): prefers 4 Carbon & 4 Hydrogen wheneve
     {},
     '2026-11-30T00:00:00Z',
   );
-  assert.equal(sunsetOnlyPastNov30.families.geminiFlagship, '4 Carbon', 'on/after Nov 30 sunset, never recommends 4 Argon');
+  assert.equal(sunsetOnlyPastNov30.families.geminiFlagship, '4 Neon', 'on/after Nov 30 sunset, never recommends 4 Argon');
   assert.equal(sunsetOnlyPastNov30.families.geminiFast, '4 Hydrogen', 'on/after Nov 30 sunset, never recommends 3.8 Flash');
 
   // Cold empty modelConfigData on a historical Argon Low thrashing turn recommends 4 Carbon (High), not 4 Argon (High)
@@ -650,4 +651,92 @@ test('Nov 30 sunset (4 Argon & 3.8 Flash): prefers 4 Carbon & 4 Hydrogen wheneve
   assert.equal(merged.modelsBySlug['gemini-5-xenon-xhigh'].leavingSoon, false, 'clears removed leavingSoon tag');
   assert.equal(merged.modelsBySlug['gemini-5-xenon-xhigh'].thinkingLevel, 100, 'preserves thinkingLevel across UI-only merge');
   assert.equal(merged.modelsBySlug['gemini-5-helium-tiered-high'].retired, undefined, 'never falsely retires GetAvailableModels-only subagent model on UI-only merge');
+});
+
+test('extractVersionNumber vendor-prefixed parity, codename-only modern fast detection, and leavingSoonSource preservation across avail-only merges', async () => {
+  const mod = await import('../lib/model-catalog.mjs');
+  assert.equal(typeof mod.extractVersionNumber, 'function', 'extractVersionNumber must be exported');
+  assert.equal(mod.extractVersionNumber('Google Gemini 4.5 Pro'), 4.5);
+  assert.equal(mod.extractVersionNumber('Anthropic Claude Sonnet 5.5'), 5.5);
+  assert.equal(mod.extractVersionNumber('Claude Opus 5.5 (High)'), 5.5);
+  assert.equal(mod.extractVersionNumber('GPT-OSS 120B (Medium)'), 120);
+  assert.equal(mod.extractVersionNumber('gemini-flash-preview-2'), 0);
+  assert.equal(mod.extractVersionNumber('gemini-hydrogen-low'), 0);
+
+  // Codename-only fast model (versionNum === 0) is recognized as modern over sunsetting 3.8 Flash
+  const codenameFastCat = mod.parseAvailableModelsCatalog(
+    {
+      response: {
+        tieredModelIds: { flash: ['gemini-3.8-flash-low', 'gemini-hydrogen-low'] },
+        agentModelSorts: [{ groups: [{ modelIds: ['gemini-3.8-flash-low', 'gemini-hydrogen-low'] }] }],
+        models: {
+          'gemini-3.8-flash-low': {
+            model: 'MODEL_PLACEHOLDER_M81',
+            displayName: 'Gemini 3.8 Flash (Low)',
+            modelProvider: 'MODEL_PROVIDER_GOOGLE',
+          },
+          'gemini-hydrogen-low': {
+            model: 'MODEL_PLACEHOLDER_M527',
+            displayName: 'Gemini Hydrogen (Low)',
+            modelProvider: 'MODEL_PROVIDER_GOOGLE',
+          },
+        },
+      },
+    },
+    {},
+    '2026-11-27T12:00:00Z',
+  );
+  assert.equal(codenameFastCat.families.geminiFast, 'Hydrogen');
+
+  // leavingSoonSource: 'config' preserved when next snapshot is GetAvailableModels-only ('avail'), and cleared when config removes tagTitle
+  const withConfigTag = mod.parseAvailableModelsCatalog(
+    makeXenonCatalog(),
+    {
+      clientModelConfigs: [
+        {
+          modelId: 'gemini-5-xenon-xhigh',
+          label: 'Gemini 5 Xenon (XHigh)',
+          tagTitle: 'Leaving soon',
+          modelOrAlias: { model: 'MODEL_PLACEHOLDER_M910' },
+        },
+      ],
+    },
+    '2026-11-28T01:00:00Z',
+  );
+  assert.equal(withConfigTag.snapshot.modelsBySlug['gemini-5-xenon-xhigh'].leavingSoon, true);
+  assert.equal(withConfigTag.snapshot.modelsBySlug['gemini-5-xenon-xhigh'].leavingSoonSource, 'config');
+  assert.equal(withConfigTag.snapshot.modelsBySlug['gemini-5-helium-low'].leavingSoon, false);
+  assert.equal(withConfigTag.snapshot.modelsBySlug['gemini-5-helium-low'].leavingSoonSource, 'avail');
+
+  const availOnlyNext = mod.parseAvailableModelsCatalog(makeXenonCatalog(), {}, '2026-11-28T01:05:00Z');
+  assert.equal(availOnlyNext.snapshot.modelsBySlug['gemini-5-xenon-xhigh'].leavingSoon, false);
+  assert.equal(availOnlyNext.snapshot.modelsBySlug['gemini-5-xenon-xhigh'].leavingSoonSource, 'avail');
+
+  const mergedAfterAvailOnly = mod.mergeModelCatalogSnapshots(withConfigTag.snapshot, availOnlyNext.snapshot);
+  assert.equal(
+    mergedAfterAvailOnly.modelsBySlug['gemini-5-xenon-xhigh'].leavingSoon,
+    true,
+    'avail-only refresh must not clobber leavingSoon sourced from clientModelConfigs',
+  );
+  assert.equal(mergedAfterAvailOnly.modelsBySlug['gemini-5-xenon-xhigh'].leavingSoonSource, 'config');
+
+  // Authoritative clearing within parseAvailableModelsCatalog when rawModels had Leaving soon but clientModelConfigs cleared tagTitle
+  const availTagged = makeXenonCatalog();
+  availTagged.response.models['gemini-5-xenon-xhigh'].tagTitle = 'Leaving soon';
+  const clearedByConfig = mod.parseAvailableModelsCatalog(
+    availTagged,
+    {
+      clientModelConfigs: [
+        {
+          modelId: 'gemini-5-xenon-xhigh',
+          label: 'Gemini 5 Xenon (XHigh)',
+          tagTitle: '',
+          modelOrAlias: { model: 'MODEL_PLACEHOLDER_M910' },
+        },
+      ],
+    },
+    '2026-11-28T01:10:00Z',
+  );
+  assert.equal(clearedByConfig.snapshot.modelsBySlug['gemini-5-xenon-xhigh'].leavingSoon, false);
+  assert.equal(clearedByConfig.snapshot.modelsBySlug['gemini-5-xenon-xhigh'].leavingSoonSource, 'config');
 });

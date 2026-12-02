@@ -1,19 +1,29 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { validateManifest, validateSidecarConfig } from '../scripts/validate-manifest.mjs';
 
 const REPO_ROOT = fileURLToPath(new URL('..', import.meta.url));
 const read = (file) => JSON.parse(readFileSync(new URL(`../${file}`, import.meta.url), 'utf8'));
-const readCommitted = (file) => {
-  if (process.env.CI) return read(file);
+const readCommitted = (file, { cwd = REPO_ROOT, env = process.env } = {}) => {
+  if (env.CI) return JSON.parse(readFileSync(join(cwd, file), 'utf8'));
+  let raw;
   try {
-    return JSON.parse(execFileSync('git', ['show', `HEAD:${file}`], { cwd: REPO_ROOT, encoding: 'utf8' }));
+    const staged = execFileSync(
+      'git',
+      ['diff', '--cached', '--name-only', '--diff-filter=ACMR', '--', file],
+      { cwd, encoding: 'utf8' }
+    ).trim();
+    const ref = staged ? `:${file}` : `HEAD:${file}`;
+    raw = execFileSync('git', ['show', ref], { cwd, encoding: 'utf8' });
   } catch {
-    return read(file);
+    return JSON.parse(readFileSync(join(cwd, file), 'utf8'));
   }
+  return JSON.parse(raw);
 };
 
 describe('hub-manifest.json validation', () => {
@@ -53,9 +63,35 @@ describe('hub-manifest.json validation', () => {
       validateSidecarConfig({ command: 'node', agent_permissions: { workspace_uris: ['file:///opt/repo'] } }).join('\n'),
       /workspace_uris must be empty/
     );
+    assert.match(
+      validateSidecarConfig({ command: 'node', agentPermissions: { workspaceUris: ['workspace-a'] } }).join('\n'),
+      /workspace_uris must be empty/
+    );
+    assert.deepEqual(
+      validateSidecarConfig({
+        command: 'node',
+        description: 'Built for Power Users — docs at https://github.com/Users/example/repo',
+        agent_permissions: { workspace_uris: [] },
+      }),
+      []
+    );
+    for (const leakedPath of [
+      '/home/dev/project',
+      '/Users/dev/project',
+      'C:\\Users\\dev\\project',
+      'D:/workspace/project',
+      'file:///Users/dev/project',
+      'file:///opt/repo',
+    ]) {
+      assert.match(
+        validateSidecarConfig({ command: 'node', args: [leakedPath] }).join('\n'),
+        /must not contain machine-local path strings/,
+        `Expected machine-local path rejection for ${leakedPath}`
+      );
+    }
   });
 
-  it('keeps package.json, hub-manifest.json, and package-lock.json aligned and sidecar-kit >=1.9.0 with zero file: paths [CM-14]', () => {
+  it('keeps package.json, hub-manifest.json, package-lock.json, and installed sidecar-kit >=1.11.0 with zero file: paths [CM-14]', () => {
     const pkgRaw = readFileSync(new URL('../package.json', import.meta.url), 'utf8');
     const lockRaw = readFileSync(new URL('../package-lock.json', import.meta.url), 'utf8');
     assert.doesNotMatch(pkgRaw, /"file:/i);
@@ -64,12 +100,86 @@ describe('hub-manifest.json validation', () => {
     const pkg = JSON.parse(pkgRaw);
     const hub = read('hub-manifest.json');
     const lock = JSON.parse(lockRaw);
+    const installedKit = read('node_modules/antigravity-sidecar-kit/package.json');
+    const semverAtLeast111 = /^1\.(?:1[1-9]|[2-9]\d)\./;
+
     assert.match(pkg.version, /^\d+\.\d+\.\d+$/);
     assert.equal(hub.version, pkg.version);
     assert.equal(lock.version, pkg.version);
     assert.equal(lock.lockfileVersion, 3);
-    assert.equal(pkg.dependencies['antigravity-sidecar-kit'], '^1.10.0');
+    assert.equal(pkg.dependencies['antigravity-sidecar-kit'], '^1.11.0');
     assert.equal(lock.packages?.['']?.version, pkg.version);
-    assert.match(lock.packages?.['node_modules/antigravity-sidecar-kit']?.version || '', /^1\.10\./);
+    assert.equal(lock.packages?.['']?.dependencies?.['antigravity-sidecar-kit'], '^1.11.0');
+    assert.match(lock.packages?.['node_modules/antigravity-sidecar-kit']?.version || '', semverAtLeast111);
+    assert.match(installedKit.version || '', semverAtLeast111);
+    assert.equal(pkg.scripts?.prepare, 'git config core.hooksPath .githooks || true');
+    assert.equal(pkg.scripts?.['test:pack'], 'agy-sidecar-kit pack-smoke');
+    assert.equal(Array.isArray(pkg.files) && pkg.files.includes('.githooks'), false);
+  });
+
+  it('.githooks/pre-commit blocks staged dirty sidecar.json while allowing commits when sidecar.json is unstaged-dirty', () => {
+    for (const hook of ['pre-commit', 'post-merge', 'post-checkout']) {
+      assert.equal(existsSync(join(REPO_ROOT, '.githooks', hook)), true, `Missing .githooks/${hook}`);
+    }
+
+    const tmpRepo = mkdtempSync(join(tmpdir(), 'cm-githooks-'));
+    try {
+      mkdirSync(join(tmpRepo, '.githooks'), { recursive: true });
+      for (const hook of ['pre-commit', 'post-merge', 'post-checkout']) {
+        const dest = join(tmpRepo, '.githooks', hook);
+        copyFileSync(join(REPO_ROOT, '.githooks', hook), dest);
+        chmodSync(dest, 0o755);
+      }
+
+      const git = (...args) => execFileSync('git', args, { cwd: tmpRepo, encoding: 'utf8' });
+      git('init');
+      git('config', 'core.autocrlf', 'false');
+      git('config', 'user.email', 'dev@example.com');
+      git('config', 'user.name', 'Dev');
+      git('config', 'commit.gpgsign', 'false');
+      git('config', 'core.hooksPath', '.githooks');
+
+      writeFileSync(
+        join(tmpRepo, 'sidecar.json'),
+        JSON.stringify({
+          command: 'node',
+          args: ['launch.mjs'],
+          description: 'Power Users guide: https://github.com/Users/example/repo',
+          agent_permissions: { workspace_uris: [] },
+        }, null, 2)
+      );
+      writeFileSync(join(tmpRepo, 'notes.txt'), 'v1\n');
+      git('add', 'sidecar.json', 'notes.txt');
+      git('commit', '-m', 'initial clean commit');
+
+      // Mutate sidecar.json in working tree only (unstaged-dirty)
+      writeFileSync(
+        join(tmpRepo, 'sidecar.json'),
+        JSON.stringify({
+          command: 'node',
+          args: ['/Users/dev/secret/launch.mjs'],
+          agent_permissions: { workspace_uris: ['file:///Users/dev/secret'] },
+        }, null, 2)
+      );
+      assert.deepEqual(validateSidecarConfig(readCommitted('sidecar.json', { cwd: tmpRepo, env: {} })), []);
+
+      // Committing another file succeeds while sidecar.json is unstaged-dirty
+      writeFileSync(join(tmpRepo, 'notes.txt'), 'v2\n');
+      git('add', 'notes.txt');
+      git('commit', '-m', 'commit unrelated file while sidecar.json is unstaged-dirty');
+
+      // Staging dirty sidecar.json is caught by readCommitted and blocked by .githooks/pre-commit
+      git('add', 'sidecar.json');
+      assert.notDeepEqual(validateSidecarConfig(readCommitted('sidecar.json', { cwd: tmpRepo, env: {} })), []);
+
+      const blocked = spawnSync('git', ['commit', '-m', 'should fail on staged dirty sidecar.json'], {
+        cwd: tmpRepo,
+        encoding: 'utf8',
+      });
+      assert.notEqual(blocked.status, 0);
+      assert.match(`${blocked.stderr || ''}\n${blocked.stdout || ''}`, /Blocked commit: staged sidecar\.json/);
+    } finally {
+      rmSync(tmpRepo, { recursive: true, force: true });
+    }
   });
 });
