@@ -926,3 +926,146 @@ test('unloaded subagents (inRam: false) price accurately from disk transcript.js
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('CM-2.1: resolveCostLedgerPath and loadScopedChildUsages honor ANTIGRAVITY_SIDECAR_APP_DATA_DIR / ANTIGRAVITY_EXECUTABLE_DATA_DIR and fail closed to memory-only on invalid env', async () => {
+  clearCostLedgerCaches();
+  const { resolveCostLedgerPath } = await import('../lib/cost-ledger.mjs');
+
+  assert.equal(
+    resolveCostLedgerPath({
+      env: { ANTIGRAVITY_SIDECAR_APP_DATA_DIR: '/var/canary-app' },
+      platform: 'linux',
+    }),
+    '/var/canary-app/sidecar_data/context-monitor/data/cost-ledger.json'
+  );
+  assert.equal(
+    resolveCostLedgerPath({
+      env: { ANTIGRAVITY_APP_DATA_DIR: 'D:\\canary-app' },
+      platform: 'win32',
+    }),
+    'D:\\canary-app\\sidecar_data\\context-monitor\\data\\cost-ledger.json'
+  );
+  assert.equal(
+    resolveCostLedgerPath({
+      env: { ANTIGRAVITY_EXECUTABLE_DATA_DIR: '/var/canary/sidecar_data/hangar/data' },
+      platform: 'linux',
+    }),
+    '/var/canary/sidecar_data/context-monitor/data/cost-ledger.json'
+  );
+  assert.equal(
+    resolveCostLedgerPath({
+      env: { HOME: '/var/standalone-home' },
+      platform: 'linux',
+    }),
+    '/var/standalone-home/.gemini/antigravity/sidecars/context-monitor/.data/cost-ledger.json',
+    'preserves legacy standalone fallback when no profile env vars are set'
+  );
+  assert.equal(
+    resolveCostLedgerPath({
+      env: { ANTIGRAVITY_SIDECAR_APP_DATA_DIR: 'relative/invalid', HOME: '/var/host' },
+      platform: 'linux',
+    }),
+    false,
+    'invalid explicit ANTIGRAVITY_SIDECAR_APP_DATA_DIR fails closed to false (in-memory ledger)'
+  );
+  assert.equal(
+    resolveCostLedgerPath({
+      env: { ANTIGRAVITY_EXECUTABLE_DATA_DIR: '../escape', HOME: '/var/host' },
+      platform: 'linux',
+    }),
+    false,
+    'invalid explicit ANTIGRAVITY_EXECUTABLE_DATA_DIR fails closed to false'
+  );
+
+  // Unloaded subagent transcript.jsonl read via options.env.ANTIGRAVITY_SIDECAR_APP_DATA_DIR
+  const tmp = mkdtempSync(join(tmpdir(), 'cm21-ledger-'));
+  try {
+    const logsDir = join(tmp, 'brain', 'sub-env-1', '.system_generated', 'logs');
+    mkdirSync(logsDir, { recursive: true });
+    writeFileSync(
+      join(logsDir, 'transcript.jsonl'),
+      JSON.stringify({
+        step_index: 1,
+        type: 'PLANNER_RESPONSE',
+        model: 'gemini-4-hydrogen',
+        input_tokens: 8000,
+        cache_read_tokens: 12000,
+        output_tokens: 400,
+      }) + '\n'
+    );
+    const rpc = makeFakeRpc();
+    const testSteps = [
+      { type: 'CORTEX_STEP_TYPE_USER_INPUT', userInput: { userResponse: 'run' } },
+      { type: 'CORTEX_STEP_TYPE_PLANNER_RESPONSE', plannerResponse: { response: 'done' } },
+    ];
+    const res = await computeSessionCostTelemetry({
+      cascadeId: 'root-env-1',
+      session: { cascadeId: 'root-env-1', title: 'Env Profile Session', isSubagent: false },
+      generatorMetadataList: [
+        { stepIndices: [1], chatModel: { responseModel: 'gemini-4-carbon', usage: { inputTokens: 5000, cacheReadTokens: 0, outputTokens: 200 } } },
+      ],
+      steps: testSteps,
+      subagents: {
+        rootCascadeId: 'root-env-1',
+        totalCount: 1,
+        items: [
+          {
+            cascadeId: 'sub-env-1',
+            parentConversationId: 'root-env-1',
+            rootConversationId: 'root-env-1',
+            inRam: false,
+            role: '@canary-worker',
+            title: '@canary-worker',
+            stepCount: 2,
+            status: 'CASCADE_RUN_STATUS_IDLE',
+          },
+        ],
+      },
+      modelMeta: { badgeLabel: 'Gemini 4 Carbon', isCustom: false },
+      planUsage: { activeGroupId: 'gemini', fiveHour: { remainingFraction: 0.9 }, weekly: { remainingFraction: 0.9 } },
+      includeSubagentCost: true,
+      options: { ...rpc.options, env: { ANTIGRAVITY_SIDECAR_APP_DATA_DIR: tmp }, ratesPath: false },
+    });
+    assert.equal(res.cost.inputTokens, 5000 + 8000);
+    assert.equal(res.cost.cacheReadTokens, 12000);
+    assert.equal(res.cost.outputTokens, 200 + 400);
+
+    // Invalid ANTIGRAVITY_SIDECAR_APP_DATA_DIR skips disk transcript read & ledger write safely
+    clearCostLedgerCaches();
+    const closedRes = await computeSessionCostTelemetry({
+      cascadeId: 'root-env-closed',
+      session: { cascadeId: 'root-env-closed', title: 'Closed Session', isSubagent: false },
+      generatorMetadataList: [
+        { stepIndices: [1], chatModel: { responseModel: 'gemini-4-carbon', usage: { inputTokens: 5000, cacheReadTokens: 0, outputTokens: 200 } } },
+      ],
+      steps: testSteps,
+      subagents: {
+        rootCascadeId: 'root-env-closed',
+        totalCount: 1,
+        items: [
+          {
+            cascadeId: 'sub-env-1',
+            parentConversationId: 'root-env-closed',
+            rootConversationId: 'root-env-closed',
+            inRam: false,
+            role: '@canary-worker',
+            title: '@canary-worker',
+            stepCount: 2,
+            status: 'CASCADE_RUN_STATUS_IDLE',
+          },
+        ],
+      },
+      modelMeta: { badgeLabel: 'Gemini 4 Carbon', isCustom: false },
+      planUsage: { activeGroupId: 'gemini', fiveHour: { remainingFraction: 0.9 }, weekly: { remainingFraction: 0.9 } },
+      includeSubagentCost: true,
+      options: {
+        ...rpc.options,
+        env: { ANTIGRAVITY_SIDECAR_APP_DATA_DIR: 'bad/relative', HOME: tmp, USERPROFILE: tmp },
+        ratesPath: false,
+      },
+    });
+    assert.equal(closedRes.cost.inputTokens, 5000, 'invalid profile env does not read host transcript.jsonl');
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});

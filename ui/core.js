@@ -1,11 +1,59 @@
 /** @fileoverview AgyUI / AgyShell bridge, theme sync, StateSync helpers, and formatting utilities. */
 (function () {
   const cm = (window.ContextMonitor = window.ContextMonitor || {});
+  function getEffectiveRawSearch() {
+    try {
+      const injected =
+        typeof window !== 'undefined' && typeof window.__ANTIGRAVITY_SIDECAR_SEARCH__ === 'string'
+          ? window.__ANTIGRAVITY_SIDECAR_SEARCH__.trim()
+          : '';
+      const raw = injected || (typeof window !== 'undefined' ? String(window.location?.search || '') : '');
+      if (!raw) return '';
+      return raw.charAt(0) === '?' ? raw : `?${raw}`;
+    } catch {
+      return '';
+    }
+  }
+  function getEffectiveSearchParams() {
+    const raw = getEffectiveRawSearch();
+    if (typeof URLSearchParams === 'function') {
+      return new URLSearchParams(raw);
+    }
+    const qs = raw.replace(/^\?/, '');
+    const map = new Map();
+    for (const part of qs ? qs.split('&') : []) {
+      const eq = part.indexOf('=');
+      const k = eq >= 0 ? part.slice(0, eq) : part;
+      const v = eq >= 0 ? part.slice(eq + 1) : '';
+      if (!map.has(k)) {
+        try {
+          map.set(decodeURIComponent(k), decodeURIComponent(v));
+        } catch {
+          map.set(k, v);
+        }
+      }
+    }
+    return { get: (k) => (map.has(k) ? map.get(k) : null) };
+  }
+  cm.getEffectiveSearchParams = getEffectiveSearchParams;
   try {
-    const scripts = Array.from(document?.scripts || []);
-    const src = (typeof document !== 'undefined' && (document.currentScript?.src || scripts.find((s) => s?.src?.includes('token='))?.src)) || '';
-    const st = src ? new URL(src, 'http://127.0.0.1').searchParams.get('token') : '';
-    if (st && !window.__AGY_TOKEN__) window.__AGY_TOKEN__ = st;
+    const cfgTok =
+      typeof window.__ANTIGRAVITY_SIDECAR_CONFIG__?.token === 'string'
+        ? window.__ANTIGRAVITY_SIDECAR_CONFIG__.token
+        : '';
+    const searchTok = getEffectiveSearchParams().get('token') || '';
+    const directTok = cfgTok || searchTok;
+    if (directTok) {
+      window.__AGY_TOKEN__ = directTok;
+    } else if (!window.__AGY_TOKEN__) {
+      const scripts = Array.from(document?.scripts || []);
+      const src =
+        (typeof document !== 'undefined' &&
+          (document.currentScript?.src || scripts.find((s) => s?.src?.includes('token='))?.src)) ||
+        '';
+      const st = src ? new URL(src, 'http://127.0.0.1').searchParams.get('token') : '';
+      if (st) window.__AGY_TOKEN__ = st;
+    }
   } catch {
     /* ignore */
   }
@@ -243,10 +291,34 @@
   };
 
   async function apiCall(path, body = {}) {
-    if (window.AgyUI?.apiCall) return window.AgyUI.apiCall(path, body);
+    const tok =
+      (typeof window.__ANTIGRAVITY_SIDECAR_CONFIG__?.token === 'string' &&
+        window.__ANTIGRAVITY_SIDECAR_CONFIG__.token) ||
+      getEffectiveSearchParams().get('token') ||
+      window.__AGY_TOKEN__ ||
+      '';
+    if (tok) window.__AGY_TOKEN__ = tok;
+    const cfgOrigin =
+      typeof window.__ANTIGRAVITY_SIDECAR_CONFIG__?.origin === 'string'
+        ? window.__ANTIGRAVITY_SIDECAR_CONFIG__.origin.replace(/\/+$/, '')
+        : '';
+    const targetPath =
+      !window.sidecar?.fetch &&
+      window.location?.protocol === 'blob:' &&
+      cfgOrigin &&
+      typeof path === 'string' &&
+      path.startsWith('/')
+        ? `${cfgOrigin}${path}`
+        : path;
+    if (window.AgyUI?.apiCall) {
+      return window.AgyUI.apiCall(
+        targetPath,
+        body,
+        tok ? { headers: { 'X-Sidecar-Token': tok } } : undefined
+      );
+    }
     const fn = window.sidecar?.fetch || window.fetch.bind(window);
-    const tok = new URLSearchParams(window.location?.search || '').get('token') || window.__AGY_TOKEN__ || '';
-    const res = await fn(path, {
+    const res = await fn(targetPath, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -268,8 +340,19 @@
     title = '',
     workspace = '',
   } = {}) {
-    const p = new URLSearchParams(window.location?.search || '');
-    const conv = cascadeId || conversationId || cm.activeConversationId || window.sidecar?.conversationId || p.get('conversationId') || '';
+    const p = getEffectiveSearchParams();
+    const cfgConv =
+      typeof window.__ANTIGRAVITY_SIDECAR_CONFIG__?.conversationId === 'string'
+        ? window.__ANTIGRAVITY_SIDECAR_CONFIG__.conversationId
+        : '';
+    const conv =
+      cascadeId ||
+      conversationId ||
+      cm.activeConversationId ||
+      window.sidecar?.conversationId ||
+      cfgConv ||
+      p.get('conversationId') ||
+      '';
     let bridgeWs = cm.activeWorkspaceUri || window.sidecar?.workspace || '';
     if (!workspace && !bridgeWs && typeof window.sidecar?.getWorkspaceUris === 'function') {
       try {
@@ -358,7 +441,7 @@
   }
   function isHangarHost() {
     try {
-      const rawSearch = typeof window !== 'undefined' ? String(window.location?.search || '') : '';
+      const rawSearch = getEffectiveRawSearch();
       if (!rawSearch) return false;
       if (typeof URLSearchParams === 'function') {
         return new URLSearchParams(rawSearch).get('host') === 'hangar';
@@ -1320,6 +1403,7 @@
     showToast,
     isSafeNavId,
     pickSafeNavId,
+    getEffectiveSearchParams,
     isHangarHost,
     focusKeyOf,
     restoreFocus,

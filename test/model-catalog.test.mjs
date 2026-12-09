@@ -740,3 +740,62 @@ test('extractVersionNumber vendor-prefixed parity, codename-only modern fast det
   assert.equal(clearedByConfig.snapshot.modelsBySlug['gemini-5-xenon-xhigh'].leavingSoon, false);
   assert.equal(clearedByConfig.snapshot.modelsBySlug['gemini-5-xenon-xhigh'].leavingSoonSource, 'config');
 });
+
+test('CM-2.1: defaultModelCatalogPath honors PLUGIN_DATA, ANTIGRAVITY_EXECUTABLE_DATA_DIR, and ANTIGRAVITY_SIDECAR_APP_DATA_DIR with fail-closed validation', async () => {
+  clearModelCatalogState();
+  const { defaultModelCatalogPath, syncModelCatalog } = await import('../lib/model-catalog.mjs');
+
+  assert.equal(
+    defaultModelCatalogPath({ PLUGIN_DATA: '/var/plugin-data' }, { platform: 'linux' }),
+    '/var/plugin-data/model-catalog-cache.json'
+  );
+  assert.equal(
+    defaultModelCatalogPath(
+      { ANTIGRAVITY_EXECUTABLE_DATA_DIR: '/var/p/sidecar_data/context-monitor/data' },
+      { platform: 'linux' }
+    ),
+    '/var/p/sidecar_data/context-monitor/data/model-catalog-cache.json'
+  );
+  assert.equal(
+    defaultModelCatalogPath(
+      { ANTIGRAVITY_EXECUTABLE_DATA_DIR: '/var/p/sidecar_data/context-monitor' },
+      { platform: 'linux' }
+    ),
+    '/var/p/sidecar_data/context-monitor/data/model-catalog-cache.json'
+  );
+  assert.equal(
+    defaultModelCatalogPath(
+      { ANTIGRAVITY_EXECUTABLE_DATA_DIR: '/var/p/sidecar_data/hangar/data' },
+      { platform: 'linux' }
+    ),
+    '/var/p/sidecar_data/context-monitor/data/model-catalog-cache.json'
+  );
+  assert.equal(
+    defaultModelCatalogPath(
+      { ANTIGRAVITY_SIDECAR_APP_DATA_DIR: 'D:\\canary-profile' },
+      { platform: 'win32' }
+    ),
+    'D:\\canary-profile\\sidecar_data\\context-monitor\\data\\model-catalog-cache.json'
+  );
+  assert.equal(
+    defaultModelCatalogPath(
+      { ANTIGRAVITY_SIDECAR_APP_DATA_DIR: 'relative/bad', HOME: '/var/host' },
+      { platform: 'linux' }
+    ),
+    '',
+    'invalid ANTIGRAVITY_SIDECAR_APP_DATA_DIR fails closed to empty string'
+  );
+
+  const tmp = mkdtempSync(join(tmpdir(), 'cm21-cat-'));
+  try {
+    syncModelCatalog(makeXenonCatalog(), {}, {
+      env: { ANTIGRAVITY_SIDECAR_APP_DATA_DIR: tmp },
+      lsAddress: '127.0.0.1:59981',
+    });
+    const expectedPath = join(tmp, 'sidecar_data', 'context-monitor', 'data', 'model-catalog-cache.json');
+    assert.equal(existsSync(expectedPath), true);
+  } finally {
+    clearModelCatalogState();
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});

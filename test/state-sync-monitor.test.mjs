@@ -390,3 +390,172 @@ test('createSidecarAppInstance replaces SidecarApp synchronous /_sidecar/get-con
   releaseMeta({ error: 'timed out' });
   assert.deepEqual(await pending, { error: 'timed out' });
 });
+
+test('CM-1.5 & CM-2.1: launch.mjs verifies retry tokens in constant time with SafeContentFrame Retry onclick, and createMonitorStateSync honors ANTIGRAVITY_SIDECAR_APP_DATA_DIR with fail-closed validation', async () => {
+  const vm = await import('node:vm');
+  const launchMod = await import('../launch.mjs');
+  assert.equal(typeof launchMod.verifyLauncherToken, 'function');
+  assert.equal(typeof launchMod.createMissingDepsFallbackServer, 'function');
+
+  // Constant-time token verification edge cases
+  assert.equal(launchMod.verifyLauncherToken('', ''), true);
+  assert.equal(launchMod.verifyLauncherToken('secret-tok-123', 'secret-tok-123'), true);
+  assert.equal(launchMod.verifyLauncherToken('secret-tok-124', 'secret-tok-123'), false);
+  assert.equal(launchMod.verifyLauncherToken('short', 'secret-tok-123'), false);
+  assert.equal(launchMod.verifyLauncherToken('', 'secret-tok-123'), false);
+  assert.equal(launchMod.verifyLauncherToken(null, 'secret-tok-123'), false);
+
+  let retried = 0;
+  const srv = launchMod.createMissingDepsFallbackServer({
+    expectedToken: 'retry-tok-238',
+    onRetry: () => {
+      retried++;
+    },
+  });
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+  const port = srv.address().port;
+  try {
+    const htmlRes = await fetch(`http://127.0.0.1:${port}/`);
+    assert.equal(htmlRes.status, 200);
+    const html = await htmlRes.text();
+    const onclickMatch = html.match(/<button onclick="([^"]+)">Retry<\/button>/);
+    assert.ok(onclickMatch, 'fallback HTML must contain inline Retry onclick');
+
+    // Execute inline Retry onclick inside a simulated blob: SafeContentFrame using window.sidecar.fetch
+    const sidecarFetchCalls = [];
+    const locationObj = { protocol: 'blob:', search: '', hash: '', reloaded: false, reload() { this.reloaded = true; } };
+    const win = {
+      __ANTIGRAVITY_SIDECAR_CONFIG__: { token: 'retry-tok-238' },
+      __ANTIGRAVITY_SIDECAR_SEARCH__: 'hostTheme=dark&conversationId=c1',
+      location: locationObj,
+      sidecar: {
+        fetch: async (url, init) => {
+          sidecarFetchCalls.push({ url, init });
+          return fetch(`http://127.0.0.1:${port}${url}`, init);
+        },
+      },
+    };
+    const sandbox = vm.createContext({
+      window: win,
+      location: locationObj,
+      URLSearchParams,
+      fetch: () => {
+        throw new Error('Retry button must prefer window.sidecar.fetch when present');
+      },
+      setTimeout: (fn) => {
+        fn();
+        return 1;
+      },
+    });
+    vm.runInContext(onclickMatch[1], sandbox);
+    await new Promise((r) => setTimeout(r, 30));
+
+    assert.equal(sidecarFetchCalls.length, 1);
+    assert.equal(sidecarFetchCalls[0].url, '/__launcher/retry?hostTheme=dark&conversationId=c1');
+    assert.equal(sidecarFetchCalls[0].init.headers['X-Sidecar-Token'], 'retry-tok-238');
+    assert.equal(retried, 1);
+    assert.equal(locationObj.reloaded, true);
+
+    // blob: SafeContentFrame Retry prefers window.sidecar.reload(), else Request('./' + q).url + URL_CHANGED postMessage
+    let sidecarReloadCalls = 0;
+    const locReloadGuard = { protocol: 'blob:', search: '', hash: '', reloaded: false, reload() { this.reloaded = true; } };
+    const winSidecarReload = {
+      __ANTIGRAVITY_SIDECAR_CONFIG__: { token: 'retry-tok-238' },
+      __ANTIGRAVITY_SIDECAR_SEARCH__: 'conversationId=c2',
+      location: locReloadGuard,
+      sidecar: {
+        reload() { sidecarReloadCalls++; },
+        fetch: async (url, init) => fetch(`http://127.0.0.1:${port}${url}`, init),
+      },
+    };
+    vm.runInContext(
+      onclickMatch[1],
+      vm.createContext({
+        window: winSidecarReload,
+        location: locReloadGuard,
+        URLSearchParams,
+        fetch,
+        setTimeout: (fn) => { fn(); return 1; },
+      })
+    );
+    await new Promise((r) => setTimeout(r, 30));
+    assert.equal(sidecarReloadCalls, 1, 'blob: Retry must prefer window.sidecar.reload()');
+    assert.equal(locReloadGuard.reloaded, false);
+
+    const postedToParent = [];
+    const locUrlChanged = { protocol: 'blob:', search: '', hash: '', reloaded: false, reload() { this.reloaded = true; } };
+    const winUrlChanged = {
+      parent: { postMessage(msg, targetOrigin) { postedToParent.push({ msg, targetOrigin }); } },
+      __ANTIGRAVITY_SIDECAR_CONFIG__: { token: 'retry-tok-238' },
+      __ANTIGRAVITY_SIDECAR_SEARCH__: 'hostTheme=dark&conversationId=c3',
+      location: locUrlChanged,
+      sidecar: {
+        fetch: async (url, init) => fetch(`http://127.0.0.1:${port}${url}`, init),
+      },
+    };
+    function MockBlobRequest(input) {
+      this.url = `http://127.0.0.1:${port}/${String(input).replace(/^\.\//, '')}`;
+    }
+    vm.runInContext(
+      onclickMatch[1],
+      vm.createContext({
+        window: winUrlChanged,
+        location: locUrlChanged,
+        URLSearchParams,
+        Request: MockBlobRequest,
+        fetch,
+        setTimeout: (fn) => { fn(); return 1; },
+      })
+    );
+    await new Promise((r) => setTimeout(r, 30));
+    assert.deepEqual(JSON.parse(JSON.stringify(postedToParent)), [
+      {
+        msg: { type: 'URL_CHANGED', path: `http://127.0.0.1:${port}/?hostTheme=dark&conversationId=c3` },
+        targetOrigin: '*',
+      },
+    ]);
+    assert.equal(locUrlChanged.reloaded, false);
+
+    const unauth = await fetch(`http://127.0.0.1:${port}/__launcher/retry`, {
+      method: 'POST',
+      headers: { 'X-Sidecar-Token': 'wrong-token' },
+    });
+    assert.equal(unauth.status, 401);
+
+    const badOrigin = await fetch(`http://127.0.0.1:${port}/__launcher/retry`, {
+      method: 'POST',
+      headers: { Origin: 'https://evil.example', 'X-Sidecar-Token': 'retry-tok-238' },
+    });
+    assert.equal(badOrigin.status, 403);
+  } finally {
+    await new Promise((r) => srv.close(r));
+  }
+
+  // createMonitorStateSync honors ANTIGRAVITY_SIDECAR_APP_DATA_DIR and fails closed on invalid env
+  const tmpProfile = mkdtempSync(join(tmpdir(), 'cm-srv-profile-'));
+  try {
+    const mockApp = { apis: new Map(), api(p, fn) { this.apis.set(p, fn); } };
+    const profileSync = createMonitorStateSync(mockApp, {
+      env: { ANTIGRAVITY_SIDECAR_APP_DATA_DIR: tmpProfile },
+    });
+    assert.equal(profileSync.dataDir, join(tmpProfile, 'sidecar_data', 'context-monitor'));
+    profileSync.stop();
+
+    const nonPersistent = createMonitorStateSync(mockApp, {
+      dataDir: '',
+      env: { ANTIGRAVITY_SIDECAR_APP_DATA_DIR: tmpProfile },
+    });
+    assert.equal(nonPersistent.dataDir, '');
+    nonPersistent.stop();
+
+    assert.throws(
+      () =>
+        createMonitorStateSync(mockApp, {
+          env: { ANTIGRAVITY_SIDECAR_APP_DATA_DIR: 'bad/relative' },
+        }),
+      /Invalid Antigravity profile/i
+    );
+  } finally {
+    rmSync(tmpProfile, { recursive: true, force: true });
+  }
+});

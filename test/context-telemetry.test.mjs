@@ -2472,3 +2472,58 @@ test('fetchFullTelemetry attaches cost payload and refreshes RetrieveUserQuotaSu
   await fetchFullTelemetry({ ...ls.options, cascadeId: 'c-cost', nowMs });
   assert.equal(ls.calls.RetrieveUserQuotaSummary, 2, 'idle polls keep 30s TTL');
 });
+
+test('CM-2.1: hydrateSwarmSummaries, fetchFullTelemetry, and describeChatStep honor ANTIGRAVITY_SIDECAR_APP_DATA_DIR and antigravity-cli/ide brain paths', async () => {
+  const { describeChatStep } = await import('../lib/context-inspector.mjs');
+  const tmp = mkdtempSync(join(tmpdir(), 'cm21-swarm-'));
+  const prevSidecarAppData = process.env.ANTIGRAVITY_SIDECAR_APP_DATA_DIR;
+  try {
+    const coordId = 'c2380000-0000-4000-8000-000000000021';
+    const swarmDir = join(tmp, 'brain', coordId, '.system_generated', 'swarm');
+    mkdirSync(swarmDir, { recursive: true });
+    writeFileSync(join(swarmDir, 'swarm.json'), JSON.stringify({ created_at: '2026-12-08T10:00:00Z' }));
+    writeFileSync(
+      join(swarmDir, 'members.json'),
+      JSON.stringify({
+        members: {
+          coordinator: { conversation_id: coordId, role: 'coordinator', phase: 'RUNNING' },
+          worker1: { conversation_id: 'w-canary-1', role: 'worker', phase: 'RUNNING', wake_mode: 'working' },
+        },
+      })
+    );
+    writeFileSync(
+      join(swarmDir, 'board.jsonl'),
+      JSON.stringify({ seq: 1, agent: 'coordinator', kind: 'brief', text: '@worker1 Verify canary profile', time: '2026-12-08 10:01:00' }) + '\n'
+    );
+
+    const hydrated = hydrateSwarmSummaries(
+      { trajectorySummaries: { [coordId]: { status: 'CASCADE_RUN_STATUS_RUNNING' } } },
+      { env: { ANTIGRAVITY_SIDECAR_APP_DATA_DIR: tmp } }
+    );
+    assert.ok(hydrated.trajectorySummaries['w-canary-1'], 'hydrateSwarmSummaries reads swarm roster from options.env.ANTIGRAVITY_SIDECAR_APP_DATA_DIR');
+
+    const closedHydrated = hydrateSwarmSummaries(
+      { trajectorySummaries: { [coordId]: { status: 'CASCADE_RUN_STATUS_RUNNING' } } },
+      { env: { ANTIGRAVITY_SIDECAR_APP_DATA_DIR: 'bad/relative', HOME: tmp, USERPROFILE: tmp } }
+    );
+    assert.equal(closedHydrated.trajectorySummaries['w-canary-1'], undefined, 'invalid ANTIGRAVITY_SIDECAR_APP_DATA_DIR fails closed');
+
+    // describeChatStep classifies antigravity-cli, antigravity-ide, and active ANTIGRAVITY_SIDECAR_APP_DATA_DIR/brain/... as artifacts
+    process.env.ANTIGRAVITY_SIDECAR_APP_DATA_DIR = tmp;
+    const customArtifactPath = join(tmp, 'brain', coordId, 'report.md');
+    const steps = [
+      { type: 'CORTEX_STEP_TYPE_VIEW_FILE', viewFile: { path: '/var/dev/.gemini/antigravity-cli/brain/c1/plan.md' } },
+      { type: 'CORTEX_STEP_TYPE_VIEW_FILE', viewFile: { path: 'C:\\Temp\\.gemini\\antigravity-ide\\brain\\c1\\spec.md' } },
+      { type: 'CORTEX_STEP_TYPE_VIEW_FILE', viewFile: { path: customArtifactPath } },
+      { type: 'CORTEX_STEP_TYPE_VIEW_FILE', viewFile: { path: join(tmp, 'workspace', 'brain', 'code.mjs') } },
+    ];
+    assert.equal(describeChatStep('0: VIEW_FILE', steps).isArtifact, true);
+    assert.equal(describeChatStep('1: VIEW_FILE', steps).isArtifact, true);
+    assert.equal(describeChatStep('2: VIEW_FILE', steps).isArtifact, true);
+    assert.equal(describeChatStep('3: VIEW_FILE', steps).isArtifact, false);
+  } finally {
+    if (prevSidecarAppData === undefined) delete process.env.ANTIGRAVITY_SIDECAR_APP_DATA_DIR;
+    else process.env.ANTIGRAVITY_SIDECAR_APP_DATA_DIR = prevSidecarAppData;
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});

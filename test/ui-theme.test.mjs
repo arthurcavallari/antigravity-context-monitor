@@ -199,3 +199,50 @@ test('cold Onyx Dark defaults resolve #070708/#2F71E3 and mark data-newux-theme=
   assert.doesNotMatch(css, /\.session-select\s*\{[^}]*var\(--cm-secondary\)/);
   assert.match(css, /select :is\(option, optgroup\)\s*\{\s*background-color:\s*var\(--cm-select-menu\);\s*color:\s*var\(--cm-text\);\s*\}/);
 });
+
+test('CM-1.4: theme-boot.js and core.js isHangarHost resolve __ANTIGRAVITY_SIDECAR_SEARCH__ (with or without ?) inside blob: SafeContentFrame with blocked localStorage', () => {
+  const runSafeContentBoot = (injectedSearch) => {
+    const attrs = {};
+    const props = new Map();
+    const root = {
+      setAttribute: (k, v) => (attrs[k] = v),
+      style: { setProperty: (k, v) => props.set(k, v) },
+    };
+    const window = {
+      parent: {},
+      __ANTIGRAVITY_SIDECAR_SEARCH__: injectedSearch,
+      location: { protocol: 'blob:', search: '' },
+      get localStorage() {
+        throw new Error('SecurityError: localStorage disabled in blob SafeContentFrame');
+      },
+      matchMedia: () => ({ matches: false }),
+    };
+    const ctx = vm.createContext({ window, document: { documentElement: root }, URLSearchParams });
+    vm.runInContext(readFileSync(join(UI_DIR, 'theme-boot.js'), 'utf8'), ctx, { filename: 'theme-boot.js' });
+    return { attrs, props };
+  };
+
+  const auxLight = runSafeContentBoot('hostTheme=light&conversationId=conv-1');
+  assert.equal(auxLight.attrs['data-theme'], 'light');
+  assert.equal(auxLight.attrs['data-host'], 'aux');
+  assert.equal(auxLight.props.get('--background'), '#f8f9fc');
+
+  const hangarLight = runSafeContentBoot('?hostTheme=light&host=hangar');
+  assert.equal(hangarLight.attrs['data-theme'], 'light');
+  assert.equal(hangarLight.attrs['data-host'], undefined, 'host=hangar suppresses data-host=aux inside blob: frame');
+
+  // core.js isHangarHost + syncHostFrameAttr inside blob: SafeContentFrame
+  const blobAuxCore = loadCore({
+    parent: {},
+    __ANTIGRAVITY_SIDECAR_SEARCH__: 'conversationId=conv-1',
+    location: { protocol: 'blob:', search: '' },
+  });
+  assert.equal(blobAuxCore.document.documentElement.dataset.host, 'aux');
+
+  const blobHangarCore = loadCore({
+    parent: {},
+    __ANTIGRAVITY_SIDECAR_SEARCH__: 'host=hangar&token=tok-1',
+    location: { protocol: 'blob:', search: '' },
+  });
+  assert.equal(blobHangarCore.document.documentElement.dataset.host, undefined);
+});

@@ -10,7 +10,13 @@
   var theme = '';
   var host = '';
   try {
-    var params = new URLSearchParams(window.location.search);
+    var rawSearch =
+      (typeof window.__ANTIGRAVITY_SIDECAR_SEARCH__ === 'string' && window.__ANTIGRAVITY_SIDECAR_SEARCH__) ||
+      window.location.search ||
+      '';
+    var params = new URLSearchParams(
+      rawSearch.charAt(0) === '?' || !rawSearch ? rawSearch : '?' + rawSearch
+    );
     theme = params.get('hostTheme') || '';
     host = params.get('host') || '';
   } catch (e) {}
