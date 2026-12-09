@@ -14,7 +14,9 @@
   const appRoot = document.getElementById('app');
   const state = {
     activeTab: 'context', pinnedCascadeId: '', autoRootCascadeId: '',
-    hostCascadeId: window.sidecar?.conversationId || new URLSearchParams(window.location.search).get('conversationId') || (isFramed ? '_new' : ''),
+    hostCascadeId: window.sidecar?.conversationId ||
+      (typeof window.__ANTIGRAVITY_SIDECAR_CONFIG__?.conversationId === 'string' && window.__ANTIGRAVITY_SIDECAR_CONFIG__.conversationId) ||
+      window.ContextMonitor.getEffectiveSearchParams?.().get('conversationId') || new URLSearchParams(window.location.search).get('conversationId') || (isFramed ? '_new' : ''),
     workspaceUris: [], subagentsExpanded: false, subagentsShowAll: false, mcpExpanded: false,
     compactionsExpanded: false, effortFitExpanded: false, culpritsExpanded: false,
     contextHelpOpen: false, modelProfileOpen: false,

@@ -438,3 +438,152 @@ test('Context Monitor closes SSE EventSource when hidden via IntersectionObserve
   emit(docListeners, 'visibilitychange');
   assert.equal(createdEventSources[2].closed, true);
 });
+
+test('CM-1.1..CM-1.4: SafeContentFrame (blob: origin + stubbed EventSource + __ANTIGRAVITY_SIDECAR_CONFIG__ / __ANTIGRAVITY_SIDECAR_SEARCH__) boots core.js + AgyUI + AgyShell + app.js cleanly', async () => {
+  const { buildAgyUiJs } = await import('antigravity-sidecar-kit');
+  const agyShellRes = await app.pages.get('/shell.js')();
+  const agyUiBody = buildAgyUiJs(['core', 'tabs', 'overlays', 'controls', 'surfaces']);
+
+  const runSafeFrame = async ({ config = {}, injectedSearch = '', stubEventSourceMode = 'throw' } = {}) => {
+    const fetchCalls = [];
+    const { document: domDoc, HTMLElement, Element, customElements, CustomEvent } = parseHTML(
+      '<!doctype html><html><body><div id="app"></div></body></html>'
+    );
+    for (const key of ['AgyUI', 'AgyShell', 'ContextMonitor', '__AGY_TOKEN__']) {
+      domDoc.defaultView[key] = undefined;
+    }
+    const StubEventSource =
+      stubEventSourceMode === 'missing'
+        ? undefined
+        : function StubbedSafeContentEventSource() {
+            if (stubEventSourceMode === 'throw') {
+              throw new Error('EventSource is disabled inside SafeContentFrame');
+            }
+            this.readyState = 2;
+            this.close = () => {};
+            this.addEventListener = () => {};
+          };
+    const document = {
+      readyState: 'complete',
+      hidden: false,
+      scripts: [{ src: 'blob:http://127.0.0.1:52320/script-no-query' }],
+      getElementById: (id) => domDoc.getElementById(id),
+      createElement: (tag) => domDoc.createElement(tag),
+      querySelector: (sel) => domDoc.querySelector(sel),
+      querySelectorAll: (sel) => domDoc.querySelectorAll(sel),
+      addEventListener() {},
+      removeEventListener() {},
+      documentElement: {
+        dataset: {},
+        style: { setProperty() {}, getPropertyValue: () => '', removeProperty() {} },
+      },
+    };
+    const window = {
+      parent: {},
+      __ANTIGRAVITY_SIDECAR_CONFIG__: config,
+      __ANTIGRAVITY_SIDECAR_SEARCH__: injectedSearch,
+      location: {
+        protocol: 'blob:',
+        href: 'blob:http://127.0.0.1:52320/safe-frame-uuid',
+        search: '',
+      },
+      EventSource: StubEventSource,
+      addEventListener() {},
+      removeEventListener() {},
+      fetch: async (url, init) => {
+        fetchCalls.push({
+          url,
+          headers: init?.headers || {},
+          body: init?.body ? JSON.parse(init.body) : null,
+        });
+        if (String(url).endsWith('/api/telemetry')) {
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({
+              isExecuting: false,
+              session: { cascadeId: config.conversationId || 'conv-from-search' },
+              context: { totalUsedTokens: 42 },
+            }),
+          };
+        }
+        return { ok: true, status: 200, json: async () => ({ ok: true }) };
+      },
+    };
+    const ctx = vm.createContext({
+      window,
+      document,
+      HTMLElement,
+      Element,
+      customElements,
+      CustomEvent,
+      EventSource: StubEventSource,
+      URL,
+      URLSearchParams,
+      fetch: window.fetch,
+      setTimeout: () => 1,
+      clearTimeout() {},
+    });
+    vm.runInContext(agyShellRes.body, ctx, { filename: 'shell.js' });
+    vm.runInContext(agyUiBody, ctx, { filename: 'ui.js' });
+    for (const rel of UI_SCRIPTS) vm.runInContext(readFileSync(join(UI_DIR, rel), 'utf8'), ctx, { filename: rel });
+    vm.runInContext(readFileSync(join(UI_DIR, 'app.js'), 'utf8'), ctx, { filename: 'app.js' });
+    await new Promise((r) => setImmediate(r));
+    return { window, document, fetchCalls };
+  };
+
+  // 1. Config-driven token + conversationId + throwing EventSource
+  const frame1 = await runSafeFrame({
+    config: {
+      token: 'safe-cfg-tok-238',
+      conversationId: 'conv-safe-cfg-1',
+      origin: 'http://127.0.0.1:52320',
+    },
+    injectedSearch: 'workspace=C%3A%2Fblob-workspace&host=hangar',
+    stubEventSourceMode: 'throw',
+  });
+  assert.equal(frame1.window.__AGY_TOKEN__, 'safe-cfg-tok-238');
+  assert.equal(frame1.window.ContextMonitor.isHangarHost(), true);
+  assert.equal(typeof frame1.window.ContextMonitor.getEffectiveSearchParams, 'function');
+  const frame1TelemetryCalls = frame1.fetchCalls.filter((c) => c.url.includes('/api/telemetry'));
+  assert.equal(frame1TelemetryCalls.length, 1);
+  assert.equal(frame1TelemetryCalls[0].headers['X-Sidecar-Token'], 'safe-cfg-tok-238');
+  assert.equal(frame1TelemetryCalls[0].body.hostCascadeId, 'conv-safe-cfg-1');
+
+  // Clear activeConversationId to test notifyAgent cfgConv fallback directly
+  frame1.window.ContextMonitor.activeConversationId = '';
+  await frame1.window.ContextMonitor.notifyAgent({ message: 'Ping from blob SafeContentFrame' });
+  const frame1NotifyCalls = frame1.fetchCalls.filter((c) => c.url.includes('/api/notify'));
+  assert.equal(frame1NotifyCalls.length, 1);
+  assert.equal(frame1NotifyCalls[0].headers['X-Sidecar-Token'], 'safe-cfg-tok-238');
+  assert.equal(frame1NotifyCalls[0].body.conversationId, 'conv-safe-cfg-1');
+  assert.equal(frame1NotifyCalls[0].body.workspace, 'C:/blob-workspace');
+
+  // 2. Search-driven token + conversationId (without leading '?') + stubbed closed EventSource
+  const frame2 = await runSafeFrame({
+    config: { origin: 'http://127.0.0.1:52320' },
+    injectedSearch: 'token=search-tok-77&conversationId=conv-from-search',
+    stubEventSourceMode: 'closed-stub',
+  });
+  assert.equal(frame2.window.__AGY_TOKEN__, 'search-tok-77');
+  const frame2TelemetryCalls = frame2.fetchCalls.filter((c) => c.url.includes('/api/telemetry'));
+  assert.equal(frame2TelemetryCalls.length, 1);
+  assert.equal(frame2TelemetryCalls[0].headers['X-Sidecar-Token'], 'search-tok-77');
+  assert.equal(frame2TelemetryCalls[0].body.hostCascadeId, 'conv-from-search');
+
+  // 3. Missing EventSource (stubEventSourceMode: 'missing')
+  const frame3 = await runSafeFrame({
+    config: {
+      token: 'missing-es-tok-238',
+      conversationId: 'conv-missing-es',
+      origin: 'http://127.0.0.1:52320',
+    },
+    injectedSearch: 'host=hangar',
+    stubEventSourceMode: 'missing',
+  });
+  assert.equal(frame3.window.__AGY_TOKEN__, 'missing-es-tok-238');
+  const frame3TelemetryCalls = frame3.fetchCalls.filter((c) => c.url.includes('/api/telemetry'));
+  assert.equal(frame3TelemetryCalls.length, 1);
+  assert.equal(frame3TelemetryCalls[0].headers['X-Sidecar-Token'], 'missing-es-tok-238');
+  assert.equal(frame3TelemetryCalls[0].body.hostCascadeId, 'conv-missing-es');
+});

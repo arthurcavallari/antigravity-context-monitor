@@ -16,6 +16,8 @@ import {
   MUTATION_ROUTES,
   UI_STATIC_ASSETS,
   createSidecarAppInstance,
+  resolveAppDataDir,
+  resolveMonitorDataDir,
   wrapMonitorStateSync,
 } from './lib/constants.mjs';
 import { fetchFullTelemetry } from './lib/context-telemetry.mjs';
@@ -54,13 +56,33 @@ export function createMonitorStateSync(targetApp, options = {}) {
       ? (fallbackConv || '_new')
       : String(expConv || lastActiveCascadeId || targetApp?.config?.conversationId || fallbackConv);
   };
+  const env = options.env || process.env;
+  const hasExplicitDir = options.dataDir !== undefined || options.dataRoot !== undefined;
+  const monitorDataDir = hasExplicitDir ? '' : resolveMonitorDataDir(env);
+  const appDataDir = hasExplicitDir ? '' : resolveAppDataDir(env);
+  if (!hasExplicitDir && (!monitorDataDir || !appDataDir)) {
+    throw new Error('Invalid Antigravity profile data directory configuration');
+  }
+  const disablePersistence = options.dataDir === '' || options.dataDir === false;
   sync = registerStateSyncRoutes(targetApp, {
     sidecarId: 'context-monitor',
     initialState: () => ({ lastMutationAt: 0, lastAction: null }),
     mcpTools,
     resolveConversation,
+    ...(disablePersistence
+      ? { persistOnInit: false }
+      : !hasExplicitDir
+        ? {
+            dataDir: dirname(monitorDataDir),
+            brainDir: join(appDataDir, 'brain'),
+          }
+        : {}),
     ...options,
   });
+  if (disablePersistence) {
+    sync.dataDir = '';
+    if (sync.globalState) sync.globalState.statePath = '';
+  }
   return wrapMonitorStateSync(sync, {
     mutators,
     checkAuth: (d, ctx = {}) => checkMonitorAuth(sync, d, ctx),

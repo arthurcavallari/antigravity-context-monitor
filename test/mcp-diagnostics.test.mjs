@@ -801,5 +801,308 @@ test('extractPluginDir and normalizeSidecars support versioned plugin directorie
   assert.equal(posted[0].targetId, 'figma@1.2.0+build1/viewer');
 });
 
+test('CM-2.1: resolveAppDataDir and resolveMonitorDataDir enforce strict platform absolute paths, subpath precedence, and fail-closed validation', async () => {
+  const constants = await import('../lib/constants.mjs');
+  assert.equal(typeof constants.isStrictPlatformAbsolutePath, 'function');
+  assert.equal(typeof constants.resolveAppDataDir, 'function');
+  assert.equal(typeof constants.resolveMonitorDataDir, 'function');
+
+  const { isStrictPlatformAbsolutePath, resolveAppDataDir, resolveMonitorDataDir } = constants;
+
+  // POSIX strict absolute path checks
+  assert.equal(isStrictPlatformAbsolutePath('/var/agy/profile', 'linux'), true);
+  for (const badPosix of [
+    '',
+    ' /var/agy/profile',
+    '/var/agy/profile ',
+    'relative/profile',
+    '/var/agy/../escape',
+    '/var/agy/a\0b',
+    '/var/agy/a,b',
+    '/var/agy/a;b',
+    'C:\\Temp\\agy',
+  ]) {
+    assert.equal(isStrictPlatformAbsolutePath(badPosix, 'linux'), false, `POSIX must reject ${JSON.stringify(badPosix)}`);
+  }
+
+  // Win32 strict absolute path checks
+  assert.equal(isStrictPlatformAbsolutePath('C:\\Temp\\agy-profile', 'win32'), true);
+  assert.equal(isStrictPlatformAbsolutePath('D:/agy/profile', 'win32'), true);
+  assert.equal(isStrictPlatformAbsolutePath('\\\\filesrv\\share\\agy', 'win32'), true);
+  for (const badWin of [
+    '',
+    ' C:\\Temp\\agy',
+    'C:\\Temp\\agy ',
+    '\\drive-relative\\agy',
+    '/drive-relative/agy',
+    'C:drive-relative',
+    'C:\\Temp\\..\\escape',
+    'C:\\Temp\\agy:ads',
+    '\\\\.\\PhysicalDrive0',
+    '\\\\?\\C:\\Temp\\agy',
+    '\\\\filesrv\\share:ads\\agy',
+    'C:\\Temp\\a,b',
+    'C:\\Temp\\a;b',
+    'C:\\Temp\\a\0b',
+  ]) {
+    assert.equal(isStrictPlatformAbsolutePath(badWin, 'win32'), false, `Win32 must reject ${JSON.stringify(badWin)}`);
+  }
+
+  // resolveAppDataDir precedence & fail-closed behavior
+  assert.equal(
+    resolveAppDataDir(
+      {
+        ANTIGRAVITY_SIDECAR_APP_DATA_DIR: '/var/canary/appdata',
+        ANTIGRAVITY_APP_DATA_DIR: '/var/other/appdata',
+        HOME: '/var/home/dev',
+      },
+      { platform: 'linux' }
+    ),
+    '/var/canary/appdata'
+  );
+  assert.equal(
+    resolveAppDataDir(
+      {
+        ANTIGRAVITY_SIDECAR_APP_DATA_DIR: ' /var/untrimmed/appdata',
+        ANTIGRAVITY_APP_DATA_DIR: '/var/other/appdata',
+        HOME: '/var/home/dev',
+      },
+      { platform: 'linux' }
+    ),
+    '',
+    'invalid untrimmed ANTIGRAVITY_SIDECAR_APP_DATA_DIR must fail closed to empty string'
+  );
+  assert.equal(
+    resolveAppDataDir(
+      {
+        ANTIGRAVITY_SIDECAR_APP_DATA_DIR: 'relative/escape',
+        USERPROFILE: 'C:\\Temp\\host-home',
+      },
+      { platform: 'win32' }
+    ),
+    '',
+    'invalid relative ANTIGRAVITY_SIDECAR_APP_DATA_DIR must never bleed into USERPROFILE/.gemini/antigravity'
+  );
+  assert.equal(
+    resolveAppDataDir(
+      { ANTIGRAVITY_APP_DATA_DIR: '  /var/trimmed-app-data  ' },
+      { platform: 'linux' }
+    ),
+    '/var/trimmed-app-data'
+  );
+  assert.equal(
+    resolveAppDataDir(
+      { ANTIGRAVITY_APP_DATA_DIR: '../bad', HOME: '/var/home/dev' },
+      { platform: 'linux' }
+    ),
+    '',
+    'invalid ANTIGRAVITY_APP_DATA_DIR must fail closed'
+  );
+  assert.equal(
+    resolveAppDataDir(
+      {
+        ANTIGRAVITY_EXECUTABLE_DATA_DIR: '/var/profile/.gemini/antigravity/sidecar_data/context-monitor/data',
+      },
+      { platform: 'linux' }
+    ),
+    '/var/profile/.gemini/antigravity'
+  );
+  assert.equal(
+    resolveAppDataDir(
+      {
+        ANTIGRAVITY_EXECUTABLE_DATA_DIR: 'D:\\canary\\.gemini\\antigravity\\sidecar_data\\context-monitor\\data',
+      },
+      { platform: 'win32' }
+    ),
+    'D:\\canary\\.gemini\\antigravity'
+  );
+  assert.equal(
+    resolveAppDataDir(
+      { ANTIGRAVITY_EXECUTABLE_DATA_DIR: 'relative/exec', HOME: '/var/home/dev' },
+      { platform: 'linux' }
+    ),
+    '',
+    'invalid ANTIGRAVITY_EXECUTABLE_DATA_DIR must fail closed'
+  );
+  assert.equal(
+    resolveAppDataDir({ HOME: '/var/clean-home' }, { platform: 'linux' }),
+    '/var/clean-home/.gemini/antigravity'
+  );
+
+  // resolveMonitorDataDir subpath precedence & Hangar-inherited redirection
+  assert.equal(
+    resolveMonitorDataDir(
+      { ANTIGRAVITY_EXECUTABLE_DATA_DIR: '/var/p/sidecar_data/context-monitor/data' },
+      { platform: 'linux' }
+    ),
+    '/var/p/sidecar_data/context-monitor/data'
+  );
+  assert.equal(
+    resolveMonitorDataDir(
+      { ANTIGRAVITY_EXECUTABLE_DATA_DIR: '/var/p/sidecar_data' },
+      { platform: 'linux' }
+    ),
+    '/var/p/sidecar_data/context-monitor/data'
+  );
+  assert.equal(
+    resolveMonitorDataDir(
+      { ANTIGRAVITY_EXECUTABLE_DATA_DIR: '/var/p/sidecar_data/context-monitor' },
+      { platform: 'linux' }
+    ),
+    '/var/p/sidecar_data/context-monitor/data'
+  );
+  assert.equal(
+    resolveMonitorDataDir(
+      { ANTIGRAVITY_EXECUTABLE_DATA_DIR: '/var/p/sidecar_data/hangar/data' },
+      { platform: 'linux' }
+    ),
+    '/var/p/sidecar_data/context-monitor/data',
+    'Hangar-inherited sidecar_data/hangar/data redirects to context-monitor/data'
+  );
+  assert.equal(
+    resolveMonitorDataDir(
+      { ANTIGRAVITY_EXECUTABLE_DATA_DIR: '/var/p/sidecar_data/sidecar-hub' },
+      { platform: 'linux' }
+    ),
+    '/var/p/sidecar_data/context-monitor/data',
+    'Hangar-inherited sidecar_data/sidecar-hub redirects to context-monitor/data'
+  );
+  assert.equal(
+    resolveMonitorDataDir(
+      { ANTIGRAVITY_EXECUTABLE_DATA_DIR: '/var/p/sidecar_data/hangar/nested/data' },
+      { platform: 'linux' }
+    ),
+    '/var/p/sidecar_data/hangar/nested/data',
+    'Hangar redirection stays anchored at $'
+  );
+  assert.equal(
+    resolveMonitorDataDir(
+      { ANTIGRAVITY_EXECUTABLE_DATA_DIR: '/var/custom-root' },
+      { platform: 'linux' }
+    ),
+    '/var/custom-root/sidecar_data/context-monitor/data'
+  );
+  assert.equal(
+    resolveMonitorDataDir(
+      { ANTIGRAVITY_SIDECAR_APP_DATA_DIR: 'D:\\canary-app' },
+      { platform: 'win32' }
+    ),
+    'D:\\canary-app\\sidecar_data\\context-monitor\\data'
+  );
+  assert.equal(
+    resolveMonitorDataDir(
+      { HOME: '/var/host' },
+      { platform: 'linux', legacyStandalone: true }
+    ),
+    '/var/host/.gemini/antigravity/sidecars/context-monitor/.data'
+  );
+  assert.equal(
+    resolveMonitorDataDir(
+      { ANTIGRAVITY_SIDECAR_APP_DATA_DIR: '/var/canary', HOME: '/var/host' },
+      { platform: 'linux', legacyStandalone: true }
+    ),
+    '/var/canary/sidecar_data/context-monitor/data'
+  );
+});
+
+test('CM-2.1: computeMcpSummary, buildMcpAndCustomizationsCatalog, and setup.mjs honor ANTIGRAVITY_SIDECAR_APP_DATA_DIR and fail closed on invalid env', async () => {
+  const { computeMcpSummary } = await import('../lib/context-telemetry.mjs');
+  const setupMod = await import('../setup.mjs');
+  assert.equal(typeof setupMod.resolveContextMonitorSetupPaths, 'function');
+
+  const tmp = mkdtempSync(join(tmpdir(), 'cm21-mcp-'));
+  try {
+    const srvDir = join(tmp, 'mcp', 'canary_lazy');
+    mkdirSync(srvDir, { recursive: true });
+    writeFileSync(
+      join(srvDir, 'query.json'),
+      JSON.stringify({ name: 'query', description: 'Canary profile MCP schema', inputSchema: { type: 'object' } })
+    );
+    const mcpStates = {
+      states: [{ spec: { serverName: 'canary_lazy' }, status: 'MCP_SERVER_STATUS_READY', tools: [] }],
+    };
+
+    const summary = computeMcpSummary(mcpStates, 0.28, {
+      env: { ANTIGRAVITY_SIDECAR_APP_DATA_DIR: tmp },
+    });
+    assert.equal(summary.totalToolCount, 1);
+    assert.ok(summary.deferredTokens > 0);
+
+    const catalog = buildMcpAndCustomizationsCatalog(mcpStates, {}, 0.28, {
+      env: { ANTIGRAVITY_SIDECAR_APP_DATA_DIR: tmp },
+    });
+    assert.equal(catalog.servers[0].toolCount, 1);
+    assert.ok(catalog.servers[0].estTokens > 0);
+
+    // Invalid explicit ANTIGRAVITY_SIDECAR_APP_DATA_DIR fails closed (0 disk tools, no bleed into HOME)
+    const closedSummary = computeMcpSummary(mcpStates, 0.28, {
+      env: { ANTIGRAVITY_SIDECAR_APP_DATA_DIR: 'relative/invalid', HOME: tmp, USERPROFILE: tmp },
+    });
+    assert.equal(closedSummary.totalToolCount, 0);
+    const closedCatalog = buildMcpAndCustomizationsCatalog(mcpStates, {}, 0.28, {
+      env: { ANTIGRAVITY_SIDECAR_APP_DATA_DIR: 'relative/invalid', HOME: tmp, USERPROFILE: tmp },
+    });
+    assert.equal(closedCatalog.servers[0].toolCount, 0);
+
+    // setup.mjs: default-host SidecarManager env stays un-sandboxed (preserves GLOBAL_SIDECARS_DIR),
+    // isolated canary profile redirects away from host ~/.gemini, and invalid env throws fail-closed.
+    const defaultHostPaths = setupMod.resolveContextMonitorSetupPaths(
+      {
+        HOME: '/var/host-user',
+        ANTIGRAVITY_SIDECAR_APP_DATA_DIR: '/var/host-user/.gemini/antigravity',
+        ANTIGRAVITY_EXECUTABLE_DATA_DIR: '/var/host-user/.gemini/antigravity/sidecar_data/context-monitor/data',
+      },
+      { platform: 'linux', hostHome: '/var/host-user' }
+    );
+    assert.deepEqual(defaultHostPaths, {});
+
+    const isolatedCanaryPaths = setupMod.resolveContextMonitorSetupPaths(
+      {
+        HOME: '/var/host-user',
+        ANTIGRAVITY_SIDECAR_APP_DATA_DIR: '/var/canary-profile/.gemini/antigravity',
+      },
+      { platform: 'linux', hostHome: '/var/host-user' }
+    );
+    assert.equal(isolatedCanaryPaths.globalSidecarsDir, '/var/canary-profile/.gemini/config/sidecars');
+    assert.equal(isolatedCanaryPaths.configJsonPath, '/var/canary-profile/.gemini/config/config.json');
+    assert.equal(isolatedCanaryPaths.packagesDir, '/var/canary-profile/.gemini/hangar/packages');
+
+    // Sibling canary under live <hostHome>/.gemini/<custom> must NOT escape into live <hostHome>/.gemini/config/
+    const siblingCanaryLinux = setupMod.resolveContextMonitorSetupPaths(
+      {
+        HOME: '/var/host-user',
+        ANTIGRAVITY_SIDECAR_APP_DATA_DIR: '/var/host-user/.gemini/antigravity-dev',
+      },
+      { platform: 'linux', hostHome: '/var/host-user' }
+    );
+    assert.equal(siblingCanaryLinux.globalSidecarsDir, '/var/host-user/.gemini/antigravity-dev/config/sidecars');
+    assert.equal(siblingCanaryLinux.configJsonPath, '/var/host-user/.gemini/antigravity-dev/config/config.json');
+    assert.equal(siblingCanaryLinux.packagesDir, '/var/host-user/.gemini/antigravity-dev/hangar/packages');
+
+    const siblingCanaryWin = setupMod.resolveContextMonitorSetupPaths(
+      {
+        USERPROFILE: 'C:\\Users\\host-user',
+        ANTIGRAVITY_SIDECAR_APP_DATA_DIR: 'C:\\Users\\host-user\\.gemini\\antigravity-dev',
+      },
+      { platform: 'win32', hostHome: 'C:\\Users\\host-user' }
+    );
+    assert.equal(siblingCanaryWin.globalSidecarsDir, 'C:\\Users\\host-user\\.gemini\\antigravity-dev\\config\\sidecars');
+    assert.equal(siblingCanaryWin.configJsonPath, 'C:\\Users\\host-user\\.gemini\\antigravity-dev\\config\\config.json');
+    assert.equal(siblingCanaryWin.packagesDir, 'C:\\Users\\host-user\\.gemini\\antigravity-dev\\hangar\\packages');
+
+    assert.throws(
+      () =>
+        setupMod.resolveContextMonitorSetupPaths(
+          { ANTIGRAVITY_SIDECAR_APP_DATA_DIR: '../escape' },
+          { platform: 'linux', hostHome: '/var/host-user' }
+        ),
+      /Invalid Antigravity profile/i
+    );
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+
 
 

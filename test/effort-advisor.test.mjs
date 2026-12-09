@@ -1189,3 +1189,49 @@ test('analyzeModelAndEffortFit clears stale lastKnownExecEnum across single-mode
   assert.equal(clippedPrompt.length, 160);
   assert.ok(clippedPrompt.endsWith('…'));
 });
+
+test('CM-2.1: isCodeEditStep and extractEditedFilesFromStepObjs classify antigravity-cli, antigravity-ide, and custom ANTIGRAVITY_SIDECAR_APP_DATA_DIR brain paths as artifacts', async () => {
+  const { isCodeEditStep, extractEditedFilesFromStepObjs } = await import('../lib/effort-advisor.mjs');
+  const prevEnv = process.env.ANTIGRAVITY_SIDECAR_APP_DATA_DIR;
+  const customAppData = process.platform === 'win32' ? 'C:\\Temp\\agy-canary-profile' : '/var/tmp/agy-canary-profile';
+  const customArtifactPath =
+    process.platform === 'win32'
+      ? 'C:\\Temp\\agy-canary-profile\\brain\\conv-9\\plan.md'
+      : '/var/tmp/agy-canary-profile/brain/conv-9/plan.md';
+  const workspaceBrainFile =
+    process.platform === 'win32'
+      ? 'C:\\Temp\\agy-canary-profile-repo\\src\\brain\\index.mjs'
+      : '/var/tmp/agy-canary-profile-repo/src/brain/index.mjs';
+
+  process.env.ANTIGRAVITY_SIDECAR_APP_DATA_DIR = customAppData;
+  try {
+    const cliArtifact = {
+      type: 'CORTEX_STEP_TYPE_WRITE_TO_FILE',
+      writeToFile: { targetFileUri: 'file:///c%3A/Temp/dev/.gemini/antigravity-cli/brain/conv-1/task.md' },
+    };
+    const ideArtifact = {
+      type: 'CORTEX_STEP_TYPE_REPLACE_FILE_CONTENT',
+      replaceFileContent: { targetFile: '/var/dev/.gemini/antigravity-ide/brain/conv-1/notes.md' },
+    };
+    const canaryArtifact = {
+      type: 'CORTEX_STEP_TYPE_WRITE_TO_FILE',
+      writeToFile: { targetFile: customArtifactPath },
+    };
+    const realWorkspaceEdit = {
+      type: 'CORTEX_STEP_TYPE_WRITE_TO_FILE',
+      writeToFile: { targetFile: workspaceBrainFile },
+    };
+
+    assert.equal(isCodeEditStep(cliArtifact), false);
+    assert.equal(isCodeEditStep(ideArtifact), false);
+    assert.equal(isCodeEditStep(canaryArtifact), false);
+    assert.equal(isCodeEditStep(realWorkspaceEdit), true);
+
+    const edited = extractEditedFilesFromStepObjs([cliArtifact, ideArtifact, canaryArtifact, realWorkspaceEdit]);
+    assert.equal(edited.length, 1);
+    assert.match(edited[0], /agy-canary-profile-repo\/src\/brain\/index\.mjs$/);
+  } finally {
+    if (prevEnv === undefined) delete process.env.ANTIGRAVITY_SIDECAR_APP_DATA_DIR;
+    else process.env.ANTIGRAVITY_SIDECAR_APP_DATA_DIR = prevEnv;
+  }
+});
