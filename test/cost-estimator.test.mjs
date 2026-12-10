@@ -363,3 +363,54 @@ test('buildMarkdownUsageReport emits exact per-agent splits and switches between
   assert.ok(unsampledMd.includes('Plan burn: not tracked'));
   assert.ok(!unsampledMd.includes('Included in plan'));
 });
+
+test('2.39.0 Nano Banana 3 (M470) & Gemini 3.1 Flash Image (M21) match tiers and bill Modality.IMAGE output tokens accurately', async () => {
+  const { STATIC_MODEL_FALLBACKS } = await import('../lib/constants.mjs');
+  assert.equal(STATIC_MODEL_FALLBACKS.MODEL_PLACEHOLDER_M470.ceiling, 131_072);
+  assert.equal(STATIC_MODEL_FALLBACKS.MODEL_PLACEHOLDER_M470.nativeCeiling, 131_072);
+  assert.equal(STATIC_MODEL_FALLBACKS.MODEL_PLACEHOLDER_M21.ceiling, 65_536);
+  assert.equal(STATIC_MODEL_FALLBACKS.MODEL_PLACEHOLDER_M21.nativeCeiling, 65_536);
+
+  const nanoCall = resolveInvocationPricing({
+    chatModel: {
+      model: 'MODEL_PLACEHOLDER_M470',
+      usage: {
+        inputTokens: 100_000,
+        cacheReadTokens: 0,
+        outputTokens: 10_000,
+        candidatesTokensDetails: [
+          { modality: 'MODALITY_TEXT', tokenCount: 2_000 },
+          { modality: 'MODALITY_IMAGE', tokenCount: 8_000 },
+        ],
+      },
+    },
+  });
+  assert.equal(nanoCall.modelKey, 'nano');
+  assert.equal(nanoCall.imgOutTok, 8_000);
+  // 100k * $1.50/1M ($0.15) + 2k * $7.50/1M ($0.015) + 8k * $30.00/1M ($0.24) = $0.405
+  assert.ok(Math.abs(nanoCall.costUsd - 0.405) < 1e-9);
+  assert.match(nanoCall.rateTooltip, /\$30 img out/);
+
+  const flashImgCall = resolveInvocationPricing({
+    chatModel: {
+      responseModel: 'gemini-3.1-flash-image',
+      usage: {
+        inputTokens: 100_000,
+        cacheReadTokens: 0,
+        outputTokens: 10_000,
+        candidatesTokensDetails: [{ modality: 2, tokenCount: 10_000 }],
+      },
+    },
+  });
+  assert.equal(flashImgCall.modelKey, 'flash_image');
+  assert.equal(flashImgCall.imgOutTok, 10_000);
+  // 100k * $0.50/1M ($0.05) + 10k * $60.00/1M ($0.60) = $0.65
+  assert.ok(Math.abs(flashImgCall.costUsd - 0.65) < 1e-9);
+
+  const bucketRes = computeBucketMapCost({
+    nano: { inTok: 100_000, cacheTok: 0, outTok: 10_000, imgOutTok: 8_000 },
+    flash_image: { inTok: 100_000, cacheTok: 0, outTok: 10_000, imgOutTok: 10_000 },
+  });
+  assert.equal(bucketRes.totalTokens, 220_000);
+  assert.ok(Math.abs(bucketRes.costUsd - 1.055) < 1e-9);
+});

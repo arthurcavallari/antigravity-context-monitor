@@ -208,3 +208,17 @@ test('setAiCreditsOverageSetting sends minimal partial userConfig merge to Jetbo
     rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test('2.39.0 extractPlanUsage surfaces overageInfo and fromBusinessAiCode from RetrieveUserQuotaSummaryResponse', () => {
+  const res = extractPlanUsage(
+    {
+      groups: [],
+      overageInfo: { enabled: true, monthlyCapUsd: 100 },
+      fromBusinessAiCode: true,
+    },
+    { modelId: 'gemini-4-neon-high', label: 'Gemini 4 Neon (High)' },
+    {}
+  );
+  assert.deepEqual(res.overageInfo, { enabled: true, monthlyCapUsd: 100 });
+  assert.equal(res.fromBusinessAiCode, true);
+});
