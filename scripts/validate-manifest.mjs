@@ -11,6 +11,7 @@ import { readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { hasMachineLocalPath } from 'antigravity-sidecar-kit/scanner';
+import { validateSidecarJson } from 'antigravity-sidecar-kit/validator';
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const SEMVER = /^\d+\.\d+\.\d+(?:-[0-9a-z.-]+)?$/i;
@@ -89,6 +90,15 @@ export function validateSidecarConfig(sidecar) {
     /file:\/\/\//i.test(rawSidecar.replace(/https?:\/\/[^\s"'`<>\\]+/gi, ''))
   ) {
     errors.push('sidecar.json: must not contain machine-local path strings');
+  }
+  const kitCheck = validateSidecarJson(sidecar, { file: 'sidecar.json' });
+  for (const err of kitCheck.errors || []) {
+    if (err?.message && !errors.includes(err.message)) errors.push(err.message);
+  }
+  for (const warn of kitCheck.warnings || []) {
+    if (warn?.advisory !== true && warn?.message && !errors.includes(warn.message)) {
+      errors.push(warn.message);
+    }
   }
   return errors;
 }

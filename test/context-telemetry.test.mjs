@@ -2527,3 +2527,156 @@ test('CM-2.1: hydrateSwarmSummaries, fetchFullTelemetry, and describeChatStep ho
     rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test('2.39.0: projects unloaded historical conversations from disk transcript with 0 GetCascadeTrajectory* hydrations, detects swarm background run_command + undelivered stops, and surfaces customizationScope + memorySnapshot', async () => {
+  const { encodeConnectFrame } = await import('antigravity-sidecar-kit/rpc');
+  const { readTranscriptTelemetry } = await import('../lib/context-telemetry.mjs');
+  const tmp = mkdtempSync(join(tmpdir(), 'cm239-'));
+  const cfgPath = join(tmp, 'config.json');
+  writeFileSync(cfgPath, '{}');
+
+  const coldId = 'cold-hist-239';
+  const coldLogsDir = join(tmp, 'brain', coldId, '.system_generated', 'logs');
+  mkdirSync(coldLogsDir, { recursive: true });
+  writeFileSync(
+    join(coldLogsDir, 'transcript.jsonl'),
+    [
+      JSON.stringify({ step_index: 0, type: 'USER_INPUT', content: 'Summarize past design', created_at: '2026-12-10T01:00:00Z' }),
+      JSON.stringify({
+        step_index: 1,
+        type: 'PLANNER_RESPONSE',
+        model: 'gemini-4-neon-high',
+        input_tokens: 18_000,
+        cache_read_tokens: 2_000,
+        output_tokens: 500,
+        content: 'Here is the summary.',
+        created_at: '2026-12-10T01:00:04Z',
+      }),
+    ].join('\n') + '\n'
+  );
+
+  // Background run_command worker transcript + undelivered stop notice
+  const bgWorkerId = 'bg-worker-239';
+  const bgLogsDir = join(tmp, 'brain', bgWorkerId, '.system_generated', 'logs');
+  const bgMsgsDir = join(tmp, 'brain', bgWorkerId, '.system_generated', 'messages');
+  const bgUndeliveredDir = join(bgMsgsDir, 'undelivered');
+  mkdirSync(bgLogsDir, { recursive: true });
+  mkdirSync(bgUndeliveredDir, { recursive: true });
+  writeFileSync(
+    join(bgLogsDir, 'transcript.jsonl'),
+    [
+      JSON.stringify({ step_index: 0, type: 'USER_INPUT', content: 'Run long build' }),
+      JSON.stringify({
+        step_index: 1,
+        type: 'PLANNER_RESPONSE',
+        tool_calls: [{ name: 'run_command', args: { CommandLine: '"npm test"', IsDaemon: 'false', toolSummary: '"Suite"' } }],
+      }),
+      JSON.stringify({
+        step_index: 2,
+        type: 'GENERIC',
+        status: 'RUNNING',
+        content: 'Tool is running as a background task with task id: bg-worker-239/task-7',
+      }),
+      JSON.stringify({ step_index: 3, type: 'PLANNER_RESPONSE', content: 'Waiting for background suite.' }),
+    ].join('\n') + '\n'
+  );
+
+  try {
+    const trActive = readTranscriptTelemetry(tmp, bgWorkerId);
+    assert.equal(trActive.idle, false, 'worker awaiting non-daemon background run_command must report idle: false');
+    assert.equal(trActive.background, true);
+
+    writeFileSync(
+      join(bgMsgsDir, 'msg-stop-1.json'),
+      JSON.stringify({
+        sender: 'bg-worker-239/task-7',
+        content: 'Task id "bg-worker-239/task-7" finished with result: exit 0',
+      })
+    );
+    writeFileSync(join(bgUndeliveredDir, 'msg-stop-1'), '');
+    const trStopped = readTranscriptTelemetry(tmp, bgWorkerId);
+    assert.equal(trStopped.idle, true, 'undelivered stop notice clears background busy state');
+
+    const streamBuf = Buffer.concat([
+      encodeConnectFrame({
+        summaries: {
+          summaries: {
+            [coldId]: {
+              stepCount: 2,
+              status: 'CASCADE_RUN_STATUS_IDLE',
+              annotations: { title: 'Cold Historical Session', lastUserViewTime: '2026-12-10T01:01:00Z' },
+              trajectoryMetadata: { memorySnapshot: { entryCount: 4 } },
+            },
+          },
+        },
+      }),
+      encodeConnectFrame({}, 0x02),
+    ]);
+
+    const seenRpcMethods = [];
+    clearRpcCache();
+    clearConversationDetails();
+    const res = await fetchFullTelemetry({
+      lsAddress: '127.0.0.1:59939',
+      csrfToken: 'tok',
+      configPath: cfgPath,
+      appDataDir: tmp,
+      hostCascadeId: 'active-host-conv',
+      cascadeId: coldId,
+      fetchFn: async (url) => {
+        const method = String(url).split('/').pop();
+        seenRpcMethods.push(method);
+        if (method === 'JetboxSubscribeToSummaries') {
+          return {
+            ok: true,
+            status: 200,
+            body: new ReadableStream({
+              start(ctrl) {
+                ctrl.enqueue(streamBuf);
+                ctrl.close();
+              },
+            }),
+          };
+        }
+        if (method === 'GetCustomizationStates') {
+          return {
+            ok: true,
+            status: 200,
+            text: async () =>
+              JSON.stringify({
+                states: [
+                  { type: 'TYPE_SKILL', name: 's1', status: 'STATUS_FORCE_DISABLED', customizationScope: 'CUSTOMIZATION_SCOPE_ORG_REQUIRED' },
+                  { type: 'TYPE_MCP', name: 'srv1', status: 'STATUS_DEMOTED', customizationScope: 'CUSTOMIZATION_SCOPE_WORKSPACE' },
+                ],
+              }),
+          };
+        }
+        if (method === 'GetMcpServerStates') {
+          return {
+            ok: true,
+            status: 200,
+            text: async () =>
+              JSON.stringify({
+                states: [{ spec: { serverName: 'srv1' }, status: 'MCP_SERVER_STATUS_READY', tools: [] }],
+              }),
+          };
+        }
+        return { ok: true, status: 200, text: async () => '{}' };
+      },
+    });
+
+    assert.equal(seenRpcMethods.includes('GetCascadeTrajectorySteps'), false, 'must issue 0 GetCascadeTrajectorySteps hydrations');
+    assert.equal(seenRpcMethods.includes('GetCascadeTrajectoryGeneratorMetadata'), false, 'must issue 0 GetCascadeTrajectoryGeneratorMetadata hydrations');
+    assert.equal(res.session.cascadeId, coldId);
+    assert.deepEqual(res.session.memorySnapshot, { entryCount: 4 });
+    assert.equal(res.cost.callCount, 1);
+    assert.equal(res.mcpCatalog.counts.forceDisabled, 1);
+    assert.equal(res.mcpCatalog.counts.demoted, 1);
+    assert.equal(res.mcpCatalog.servers[0].demoted, true);
+    assert.equal(res.mcpCatalog.servers[0].customizationScope, 'workspace');
+  } finally {
+    clearConversationDetails();
+    clearRpcCache();
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});
