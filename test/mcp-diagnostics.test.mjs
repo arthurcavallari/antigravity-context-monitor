@@ -1119,6 +1119,15 @@ test('2.41.3 buildMcpAndCustomizationsCatalog surfaces McpServerSpec installedFr
         {
           spec: {
             serverName: 'custom-local',
+            installedFrom: {},
+          },
+          status: 'MCP_SERVER_STATUS_READY',
+          tools: [],
+        },
+        {
+          spec: {
+            serverName: 'bundled-srv',
+            installed_from: { marketplace: 'official', id: 'suite', version: '1.0.0', bundle_ids: ['suite-a'] },
           },
           status: 'MCP_SERVER_STATUS_READY',
           tools: [],
@@ -1138,7 +1147,14 @@ test('2.41.3 buildMcpAndCustomizationsCatalog surfaces McpServerSpec installedFr
   const local = catalog.servers.find((s) => s.serverName === 'custom-local');
   assert.ok(local);
   assert.equal('isBuiltin' in local, false);
-  assert.equal('installedFrom' in local, false);
+  assert.equal('installedFrom' in local, false, 'empty installedFrom: {} must be omitted');
+  const bundled = catalog.servers.find((s) => s.serverName === 'bundled-srv');
+  assert.deepEqual(bundled?.installedFrom, {
+    marketplace: 'official',
+    id: 'suite',
+    version: '1.0.0',
+    bundleIds: ['suite-a'],
+  });
 });
 
 

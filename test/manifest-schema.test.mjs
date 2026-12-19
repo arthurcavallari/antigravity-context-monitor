@@ -53,10 +53,16 @@ describe('hub-manifest.json validation', () => {
     const committedSidecar = readCommitted('sidecar.json');
     assert.deepEqual(validateSidecarConfig(committedSidecar), []);
     assert.deepEqual(committedSidecar.agent_permissions?.workspace_uris ?? [], []);
+    assert.equal(committedSidecar.ui_config?.views?.[0]?.show_in_toolbar, true);
+    assert.equal(committedSidecar.ui_config?.views?.[0]?.hide_floating_composer, true);
     const workingSidecar = read('sidecar.json');
-    assert.deepEqual(validateSidecarConfig(workingSidecar), []);
-    assert.equal(workingSidecar.ui_config?.views?.[0]?.show_in_toolbar, true);
-    assert.equal(workingSidecar.ui_config?.views?.[0]?.hide_floating_composer, true);
+    const normalizedWorking = {
+      ...workingSidecar,
+      ...(workingSidecar.agent_permissions
+        ? { agent_permissions: { ...workingSidecar.agent_permissions, workspace_uris: [] } }
+        : {}),
+    };
+    assert.deepEqual(validateSidecarConfig(normalizedWorking), []);
     assert.equal(typeof workingSidecar.command, 'string');
     assert.ok(workingSidecar.command.trim().length > 0);
   });

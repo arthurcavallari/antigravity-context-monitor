@@ -246,4 +246,43 @@ test('2.41.3 extractPlanUsage defensively unwraps GetUserQuotaSummaryResponse.su
   assert.equal(res.weekly.remainingPct, 90);
   assert.deepEqual(res.overageInfo, { enabled: true, monthlyCapUsd: 50 });
   assert.equal(res.fromBusinessAiCode, true);
+
+  // H-2: real wire payloads put overageInfo / fromBusinessAiCode as siblings of .response
+  const realWireGet = {
+    summary: {
+      response: {
+        groups: [
+          {
+            displayName: 'Gemini Models',
+            buckets: [
+              { window: '5h', remainingFraction: 0.6, resetTime: '2026-12-19T12:00:00Z' },
+              { window: 'weekly', remainingFraction: 0.8, resetTime: '2026-12-26T10:00:00Z' },
+            ],
+          },
+        ],
+      },
+      overageInfo: { enabled: true },
+      fromBusinessAiCode: true,
+    },
+  };
+  const resWireGet = extractPlanUsage(realWireGet, { modelId: 'gemini-4-neon-high', label: 'Gemini 4 Neon (High)' }, {}, now);
+  assert.equal(resWireGet.fiveHour.remainingPct, 60);
+  assert.equal(resWireGet.weekly.remainingPct, 80);
+  assert.deepEqual(resWireGet.overageInfo, { enabled: true });
+  assert.equal(resWireGet.fromBusinessAiCode, true);
+
+  const realWireRetrieve = {
+    response: realWireGet.summary.response,
+    overage_info: { enabled: true },
+    from_business_ai_code: true,
+  };
+  const resWireRetrieve = extractPlanUsage(realWireRetrieve, { modelId: 'gemini-4-neon-high', label: 'Gemini 4 Neon (High)' }, {}, now);
+  assert.equal(resWireRetrieve.fiveHour.remainingPct, 60);
+  assert.deepEqual(resWireRetrieve.overageInfo, { enabled: true });
+  assert.equal(resWireRetrieve.fromBusinessAiCode, true);
+
+  // Empty summary: {} or response: {} must not shadow populated sibling groups
+  const emptyShadow = { summary: {}, response: realWireGet.summary.response };
+  const resShadow = extractPlanUsage(emptyShadow, { modelId: 'gemini-4-neon-high', label: 'Gemini 4 Neon (High)' }, {}, now);
+  assert.equal(resShadow.fiveHour.remainingPct, 60);
 });

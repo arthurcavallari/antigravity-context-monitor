@@ -92,14 +92,24 @@ export function validateSidecarConfig(sidecar) {
     errors.push('sidecar.json: must not contain machine-local path strings');
   }
   const KNOWN_241_CLI_SKEW_WARN_RE =
-    /"(?:ui_config|uiConfig)\.views\[\d+\]\.(?:hide_floating_composer|hideFloatingComposer)" is not a recognized SidecarUIView field\.$/;
+    /"(?:ui_config|uiConfig)\.views\[(\d+)\]\.(?:hide_floating_composer|hideFloatingComposer)" is not a recognized SidecarUIView field\.$/;
+  const sidecarViews = Array.isArray(sidecar.ui_config?.views)
+    ? sidecar.ui_config.views
+    : Array.isArray(sidecar.uiConfig?.views)
+      ? sidecar.uiConfig.views
+      : [];
   const kitCheck = validateSidecarJson(sidecar, { file: 'sidecar.json' });
   for (const err of kitCheck.errors || []) {
     if (err?.message && !errors.includes(err.message)) errors.push(err.message);
   }
   for (const warn of kitCheck.warnings || []) {
-    const isKnown241Skew =
-      warn?.ruleId === 'SIDECAR-DRIFT-04' && KNOWN_241_CLI_SKEW_WARN_RE.test(String(warn.message || ''));
+    const skewMatch =
+      warn?.ruleId === 'SIDECAR-DRIFT-04'
+        ? String(warn.message || '').match(KNOWN_241_CLI_SKEW_WARN_RE)
+        : null;
+    const isKnown241Skew = Boolean(
+      skewMatch && sidecarViews[Number(skewMatch[1])]?.entrypoint === 'SIDECAR_UI_ENTRYPOINT_AUX_PANE'
+    );
     if (warn?.advisory !== true && !isKnown241Skew && warn?.message && !errors.includes(warn.message)) {
       errors.push(warn.message);
     }
