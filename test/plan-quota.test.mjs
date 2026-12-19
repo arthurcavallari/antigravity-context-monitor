@@ -222,3 +222,28 @@ test('2.39.0 extractPlanUsage surfaces overageInfo and fromBusinessAiCode from R
   assert.deepEqual(res.overageInfo, { enabled: true, monthlyCapUsd: 100 });
   assert.equal(res.fromBusinessAiCode, true);
 });
+
+test('2.41.3 extractPlanUsage defensively unwraps GetUserQuotaSummaryResponse.summary wrapper', () => {
+  const now = Date.parse('2026-12-19T10:00:00Z');
+  const wrapped = {
+    summary: {
+      groups: [
+        {
+          displayName: 'Gemini Models',
+          buckets: [
+            { window: '5h', remainingFraction: 0.75, resetTime: '2026-12-19T12:00:00Z' },
+            { window: 'weekly', remainingFraction: 0.9, resetTime: '2026-12-26T10:00:00Z' },
+          ],
+        },
+      ],
+      overageInfo: { enabled: true, monthlyCapUsd: 50 },
+      fromBusinessAiCode: true,
+    },
+  };
+  const res = extractPlanUsage(wrapped, { modelId: 'gemini-4-neon-high', label: 'Gemini 4 Neon (High)' }, {}, now);
+  assert.equal(res.activeGroupId, 'gemini');
+  assert.equal(res.fiveHour.remainingPct, 75);
+  assert.equal(res.weekly.remainingPct, 90);
+  assert.deepEqual(res.overageInfo, { enabled: true, monthlyCapUsd: 50 });
+  assert.equal(res.fromBusinessAiCode, true);
+});

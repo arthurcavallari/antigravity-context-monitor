@@ -91,12 +91,16 @@ export function validateSidecarConfig(sidecar) {
   ) {
     errors.push('sidecar.json: must not contain machine-local path strings');
   }
+  const KNOWN_241_CLI_SKEW_WARN_RE =
+    /"(?:ui_config|uiConfig)\.views\[\d+\]\.(?:hide_floating_composer|hideFloatingComposer)" is not a recognized SidecarUIView field\.$/;
   const kitCheck = validateSidecarJson(sidecar, { file: 'sidecar.json' });
   for (const err of kitCheck.errors || []) {
     if (err?.message && !errors.includes(err.message)) errors.push(err.message);
   }
   for (const warn of kitCheck.warnings || []) {
-    if (warn?.advisory !== true && warn?.message && !errors.includes(warn.message)) {
+    const isKnown241Skew =
+      warn?.ruleId === 'SIDECAR-DRIFT-04' && KNOWN_241_CLI_SKEW_WARN_RE.test(String(warn.message || ''));
+    if (warn?.advisory !== true && !isKnown241Skew && warn?.message && !errors.includes(warn.message)) {
       errors.push(warn.message);
     }
   }
