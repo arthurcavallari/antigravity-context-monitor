@@ -13,7 +13,9 @@
       {
         "entrypoint": "SIDECAR_UI_ENTRYPOINT_AUX_PANE",
         "path": "/",
-        "title": "Context Monitor"
+        "title": "Context Monitor",
+        "show_in_toolbar": true,
+        "hide_floating_composer": true
       }
     ]
   },

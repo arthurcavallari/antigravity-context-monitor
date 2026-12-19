@@ -1103,6 +1103,60 @@ test('CM-2.1: computeMcpSummary, buildMcpAndCustomizationsCatalog, and setup.mjs
   }
 });
 
+test('2.41.3 buildMcpAndCustomizationsCatalog surfaces McpServerSpec installedFrom and isBuiltin', () => {
+  const catalog = buildMcpAndCustomizationsCatalog(
+    {
+      states: [
+        {
+          spec: {
+            serverName: 'firebase',
+            isBuiltin: true,
+            installedFrom: { marketplace: 'antigravity-plugins-official', id: 'firebase', version: '2.1.0' },
+          },
+          status: 'MCP_SERVER_STATUS_READY',
+          tools: [{ name: 'deploy', description: 'Deploy app' }],
+        },
+        {
+          spec: {
+            serverName: 'custom-local',
+            installedFrom: {},
+          },
+          status: 'MCP_SERVER_STATUS_READY',
+          tools: [],
+        },
+        {
+          spec: {
+            serverName: 'bundled-srv',
+            installed_from: { marketplace: 'official', id: 'suite', version: '1.0.0', bundle_ids: ['suite-a'] },
+          },
+          status: 'MCP_SERVER_STATUS_READY',
+          tools: [],
+        },
+      ],
+    },
+    null
+  );
+  const fb = catalog.servers.find((s) => s.serverName === 'firebase');
+  assert.ok(fb);
+  assert.equal(fb.isBuiltin, true);
+  assert.deepEqual(fb.installedFrom, {
+    marketplace: 'antigravity-plugins-official',
+    id: 'firebase',
+    version: '2.1.0',
+  });
+  const local = catalog.servers.find((s) => s.serverName === 'custom-local');
+  assert.ok(local);
+  assert.equal('isBuiltin' in local, false);
+  assert.equal('installedFrom' in local, false, 'empty installedFrom: {} must be omitted');
+  const bundled = catalog.servers.find((s) => s.serverName === 'bundled-srv');
+  assert.deepEqual(bundled?.installedFrom, {
+    marketplace: 'official',
+    id: 'suite',
+    version: '1.0.0',
+    bundleIds: ['suite-a'],
+  });
+});
+
 
 
 

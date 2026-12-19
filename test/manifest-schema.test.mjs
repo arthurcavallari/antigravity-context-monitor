@@ -53,7 +53,16 @@ describe('hub-manifest.json validation', () => {
     const committedSidecar = readCommitted('sidecar.json');
     assert.deepEqual(validateSidecarConfig(committedSidecar), []);
     assert.deepEqual(committedSidecar.agent_permissions?.workspace_uris ?? [], []);
+    assert.equal(committedSidecar.ui_config?.views?.[0]?.show_in_toolbar, true);
+    assert.equal(committedSidecar.ui_config?.views?.[0]?.hide_floating_composer, true);
     const workingSidecar = read('sidecar.json');
+    const normalizedWorking = {
+      ...workingSidecar,
+      ...(workingSidecar.agent_permissions
+        ? { agent_permissions: { ...workingSidecar.agent_permissions, workspace_uris: [] } }
+        : {}),
+    };
+    assert.deepEqual(validateSidecarConfig(normalizedWorking), []);
     assert.equal(typeof workingSidecar.command, 'string');
     assert.ok(workingSidecar.command.trim().length > 0);
   });
@@ -125,17 +134,17 @@ describe('hub-manifest.json validation', () => {
     const hub = read('hub-manifest.json');
     const lock = JSON.parse(lockRaw);
     const installedKit = read('node_modules/antigravity-sidecar-kit/package.json');
-    const semverAtLeast111 = /^1\.(?:1[1-9]|[2-9]\d)\./;
+    const semverAtLeast113 = /^1\.(?:1[3-9]|[2-9]\d)\./;
 
     assert.match(pkg.version, /^\d+\.\d+\.\d+$/);
     assert.equal(hub.version, pkg.version);
     assert.equal(lock.version, pkg.version);
     assert.equal(lock.lockfileVersion, 3);
-    assert.equal(pkg.dependencies['antigravity-sidecar-kit'], '^1.12.0');
+    assert.equal(pkg.dependencies['antigravity-sidecar-kit'], '^1.13.0');
     assert.equal(lock.packages?.['']?.version, pkg.version);
-    assert.equal(lock.packages?.['']?.dependencies?.['antigravity-sidecar-kit'], '^1.12.0');
-    assert.match(lock.packages?.['node_modules/antigravity-sidecar-kit']?.version || '', semverAtLeast111);
-    assert.match(installedKit.version || '', semverAtLeast111);
+    assert.equal(lock.packages?.['']?.dependencies?.['antigravity-sidecar-kit'], '^1.13.0');
+    assert.match(lock.packages?.['node_modules/antigravity-sidecar-kit']?.version || '', semverAtLeast113);
+    assert.match(installedKit.version || '', semverAtLeast113);
     assert.equal(pkg.scripts?.prepare, 'git config core.hooksPath .githooks || true');
     assert.equal(pkg.scripts?.['test:pack'], 'agy-sidecar-kit pack-smoke');
     assert.equal(Array.isArray(pkg.files) && pkg.files.includes('.githooks'), false);
