@@ -124,7 +124,7 @@ describe('hub-manifest.json validation', () => {
     }
   });
 
-  it('keeps package.json, hub-manifest.json, package-lock.json, and installed sidecar-kit >=1.11.0 with zero file: paths [CM-14]', () => {
+  it('keeps package.json, hub-manifest.json, package-lock.json, and installed sidecar-kit ^1.14.0 with zero file: paths [CM-14]', () => {
     const pkgRaw = readFileSync(new URL('../package.json', import.meta.url), 'utf8');
     const lockRaw = readFileSync(new URL('../package-lock.json', import.meta.url), 'utf8');
     assert.doesNotMatch(pkgRaw, /"file:/i);

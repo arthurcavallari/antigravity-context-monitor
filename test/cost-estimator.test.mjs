@@ -92,7 +92,7 @@ test('resolveInvocationPricing prices Gemini 4 Carbon/Argon promo vs post-Dec-1 
   // 100k * $3 ($0.30) + 200k * $0.15 ($0.03) + 1k * $15 ($0.015) = $0.345
   assert.ok(Math.abs(neonCall.costUsd - 0.345) < 1e-9);
 
-  // Hydrogen worker ($1.50 in / $0.075 cache / $7.50 out)
+  // 2.42.0 Gemini Helium worker ($1.50 in / $0.075 cache / $7.50 out)
   const workerCall = resolveInvocationPricing({
     plannerConfig: { planModel: 'MODEL_PLACEHOLDER_M667' },
     chatModel: {
@@ -101,8 +101,9 @@ test('resolveInvocationPricing prices Gemini 4 Carbon/Argon promo vs post-Dec-1 
       usage: { inputTokens: 10_000, cacheReadTokens: 40_000, outputTokens: 1_000 },
     },
   });
-  assert.equal(workerCall.modelKey, 'hydrogen');
-  assert.equal(workerCall.modelShort, 'Hydrogen');
+  assert.equal(workerCall.modelKey, 'helium');
+  assert.equal(workerCall.modelShort, 'Helium');
+  assert.equal(workerCall.modelFull, 'Gemini Helium (Orchestrator)');
   // 10k * $1.50 ($0.015) + 40k * $0.075 ($0.003) + 1k * $7.50 ($0.0075) = $0.0255
   assert.ok(Math.abs(workerCall.costUsd - 0.0255) < 1e-9);
 
@@ -448,22 +449,47 @@ test('2.42.0 Gemini Helium (M556-M562) & M669 Helium Orchestrator worker resolve
   // Disjoint uncached input = 200k * $1.50/1M ($0.30) + cache = 100k * $0.075/1M ($0.0075) + out = 20k * $7.50/1M ($0.15) = $0.4575
   assert.ok(Math.abs(heliumCall.costUsd - 0.4575) < 1e-9, `got ${heliumCall.costUsd}`);
 
-  // 2.42.0 M669 worker resolves as Helium Orchestrator (via STATIC_MODEL_FALLBACKS and live catalog)
+  // 2.42.0 M669 worker resolves as Helium Orchestrator even when responseModel/usage.model carries gemini-flash-worker-agy
   const m669Helium = resolveInvocationPricing({
     chatModel: {
       model: 'MODEL_PLACEHOLDER_M669',
-      usage: { inputTokens: 100_000, cacheReadTokens: 0, outputTokens: 10_000 },
+      responseModel: 'gemini-flash-worker-agy',
+      usage: { model: 'gemini-flash-worker-agy', inputTokens: 100_000, cacheReadTokens: 0, outputTokens: 10_000 },
     },
   });
   assert.equal(m669Helium.modelKey, 'helium');
   assert.equal(m669Helium.modelFull, 'Gemini Helium (Orchestrator)');
   assert.ok(Math.abs(m669Helium.costUsd - 0.225) < 1e-9);
 
+  // transcript.jsonl replay with usage.model = gemini-flash-worker-agy and live modelCatalog on modelConfigData
+  const transcriptWorker = resolveInvocationPricing(
+    {
+      chatModel: {
+        usage: { model: 'gemini-flash-worker-agy', inputTokens: 100_000, cacheReadTokens: 0, outputTokens: 10_000 },
+      },
+    },
+    {
+      modelConfigData: {
+        modelCatalog: {
+          byEnum: new Map([
+            ['MODEL_PLACEHOLDER_M669', { modelId: 'gemini-flash-worker-agy', label: 'Gemini Helium (Orchestrator)' }],
+          ]),
+          byId: new Map([
+            ['gemini-flash-worker-agy', { modelId: 'gemini-flash-worker-agy', label: 'Gemini Helium (Orchestrator)' }],
+          ]),
+        },
+      },
+    }
+  );
+  assert.equal(transcriptWorker.modelKey, 'helium');
+  assert.equal(transcriptWorker.modelFull, 'Gemini Helium (Orchestrator)');
+
   // Historical 2.41.3 catalog where M669 had label "Gemini 4 Hydrogen (Orchestrator)" still classifies as hydrogen
   const m669Legacy = resolveInvocationPricing(
     {
       chatModel: {
         model: 'MODEL_PLACEHOLDER_M669',
+        responseModel: 'gemini-flash-worker-agy',
         usage: { inputTokens: 100_000, cacheReadTokens: 0, outputTokens: 10_000 },
       },
     },
@@ -480,4 +506,30 @@ test('2.42.0 Gemini Helium (M556-M562) & M669 Helium Orchestrator worker resolve
     }
   );
   assert.equal(m669Legacy.modelKey, 'hydrogen');
+
+  // Guard against _meta / Object.prototype keys in rates and support underscore-delimited HELIUM enums
+  const metaPoison = resolveInvocationPricing(
+    { chatModel: { responseModel: '_meta', usage: { inputTokens: 1_000, outputTokens: 1_000 } } },
+    { ratesPath: false }
+  );
+  assert.equal(Number.isNaN(metaPoison.costUsd), false);
+  const protoPoison = resolveInvocationPricing(
+    { chatModel: { responseModel: 'constructor', usage: { inputTokens: 1_000, outputTokens: 1_000 } } },
+    { ratesPath: false }
+  );
+  assert.equal(Number.isNaN(protoPoison.costUsd), false);
+  const underscoreHelium = resolveInvocationPricing(
+    { chatModel: { model: 'MODEL_GEMINI_HELIUM_HIGH', usage: { inputTokens: 1_000, outputTokens: 1_000 } } },
+    { ratesPath: false }
+  );
+  assert.equal(underscoreHelium.modelKey, 'helium');
+  const underscoreHeliumInCustomSession = resolveInvocationPricing(
+    { chatModel: { model: 'MODEL_GEMINI_HELIUM_HIGH', usage: { inputTokens: 1_000, outputTokens: 1_000 } } },
+    { sessionIsCustom: true, ratesPath: false }
+  );
+  assert.equal(underscoreHeliumInCustomSession.modelKey, 'helium');
+  assert.equal(underscoreHeliumInCustomSession.isCustom, false);
+  assert.notEqual(DEFAULT_MODEL_RATES.helium.chartColor, DEFAULT_MODEL_RATES.hydrogen.chartColor);
+  assert.equal(STATIC_MODEL_FALLBACKS.MODEL_PLACEHOLDER_M578.modelId, 'gemini-4-hydrogen-sonar');
+  assert.equal(STATIC_MODEL_FALLBACKS.MODEL_PLACEHOLDER_M322.modelId, 'gemini-3.8-flash-tiered');
 });
