@@ -414,3 +414,70 @@ test('2.39.0 Nano Banana 3 (M470) & Gemini 3.1 Flash Image (M21) match tiers and
   assert.equal(bucketRes.totalTokens, 220_000);
   assert.ok(Math.abs(bucketRes.costUsd - 1.055) < 1e-9);
 });
+
+test('2.42.0 Gemini Helium (M556-M562) & M669 Helium Orchestrator worker resolve 512k/1M ceilings and $1.50/$0.075/$7.50 pricing while preserving 2.41.3 Hydrogen worker catalogs', async () => {
+  const { STATIC_MODEL_FALLBACKS } = await import('../lib/constants.mjs');
+  for (const enumKey of [
+    'MODEL_PLACEHOLDER_M559',
+    'MODEL_PLACEHOLDER_M556',
+    'MODEL_PLACEHOLDER_M557',
+    'MODEL_PLACEHOLDER_M558',
+    'MODEL_PLACEHOLDER_M561',
+    'MODEL_PLACEHOLDER_M562',
+    'MODEL_PLACEHOLDER_M669',
+    'MODEL_PLACEHOLDER_M530',
+    'MODEL_PLACEHOLDER_M531',
+  ]) {
+    assert.equal(STATIC_MODEL_FALLBACKS[enumKey].ceiling, 512_000, enumKey);
+    assert.equal(STATIC_MODEL_FALLBACKS[enumKey].nativeCeiling, 1_048_576, enumKey);
+  }
+
+  const heliumCall = resolveInvocationPricing({
+    chatModel: {
+      model: 'MODEL_PLACEHOLDER_M559',
+      usage: {
+        inputTokens: 200_000,
+        cacheReadTokens: 100_000,
+        outputTokens: 20_000,
+      },
+    },
+  });
+  assert.equal(heliumCall.modelKey, 'helium');
+  assert.equal(heliumCall.modelShort, 'Helium');
+  assert.equal(heliumCall.modelFull, 'Gemini Helium (XHigh)');
+  // Disjoint uncached input = 200k * $1.50/1M ($0.30) + cache = 100k * $0.075/1M ($0.0075) + out = 20k * $7.50/1M ($0.15) = $0.4575
+  assert.ok(Math.abs(heliumCall.costUsd - 0.4575) < 1e-9, `got ${heliumCall.costUsd}`);
+
+  // 2.42.0 M669 worker resolves as Helium Orchestrator (via STATIC_MODEL_FALLBACKS and live catalog)
+  const m669Helium = resolveInvocationPricing({
+    chatModel: {
+      model: 'MODEL_PLACEHOLDER_M669',
+      usage: { inputTokens: 100_000, cacheReadTokens: 0, outputTokens: 10_000 },
+    },
+  });
+  assert.equal(m669Helium.modelKey, 'helium');
+  assert.equal(m669Helium.modelFull, 'Gemini Helium (Orchestrator)');
+  assert.ok(Math.abs(m669Helium.costUsd - 0.225) < 1e-9);
+
+  // Historical 2.41.3 catalog where M669 had label "Gemini 4 Hydrogen (Orchestrator)" still classifies as hydrogen
+  const m669Legacy = resolveInvocationPricing(
+    {
+      chatModel: {
+        model: 'MODEL_PLACEHOLDER_M669',
+        usage: { inputTokens: 100_000, cacheReadTokens: 0, outputTokens: 10_000 },
+      },
+    },
+    {
+      modelConfigData: {
+        clientModelConfigs: [
+          {
+            modelId: 'gemini-flash-worker-agy',
+            label: 'Gemini 4 Hydrogen (Orchestrator)',
+            modelOrAlias: { model: 'MODEL_PLACEHOLDER_M669' },
+          },
+        ],
+      },
+    }
+  );
+  assert.equal(m669Legacy.modelKey, 'hydrogen');
+});
