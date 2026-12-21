@@ -1,4 +1,4 @@
-# Antigravity Context Monitor
+<h1><img src="./assets/logo.svg" alt="Context Monitor logo" width="28" height="28" align="absmiddle" /> Antigravity Context Monitor</h1>
 
 <p>
   <a href="https://www.npmjs.com/package/antigravity-context-monitor"><img src="https://img.shields.io/npm/v/antigravity-context-monitor?logo=npm&color=cb3837" alt="npm version" height="20"></a>
@@ -72,10 +72,10 @@ npm run setup
 ```
 
 What `setup` does:
-1. Validates all required sidecar manifest, backend, and UI assets.
-2. Links `~/.gemini/config/sidecars/context-monitor` to your package checkout (using an NTFS directory junction on Windows or directory symlink on macOS/Linux, copying out of ephemeral `_npx` caches automatically).
-3. Enables `sidecars["context-monitor"]` in `~/.gemini/config/config.json` (preserving any existing `projectId` and writing UTF-8 without BOM).
-4. Hot-reloads the sidecar via the Language Server `ManageSidecar` RPC when invoked inside an active Antigravity session.
+1. Validates all required plugin, sidecar manifest, backend, logo, and UI assets.
+2. Installs a managed real-directory plugin bridge at `~/.gemini/config/plugins/context-monitor` pointing to your package checkout (copying out of ephemeral `_npx` caches into `~/.gemini/hangar/packages/context-monitor@<version>` automatically).
+3. Enables `plugins["context-monitor"]` in `~/.gemini/config/config.json` (UTF-8 without BOM) and via `JetboxWriteState` when the Language Server is reachable, so Antigravity renders Context Monitor's logo in the toolbar, Auxiliary Pane, and Customizations → Plugins.
+4. Migrates away any legacy standalone symlink at `~/.gemini/config/sidecars/context-monitor` (preserving unmanaged real directories) and clears `sidecars["context-monitor"]` to prevent duplicate instances.
 
 ### Uninstallation
 
@@ -83,7 +83,7 @@ What `setup` does:
 npm run uninstall
 ```
 
-Removes the `~/.gemini/config/sidecars/context-monitor` link, sets `sidecars["context-monitor"].enabled = false` in `~/.gemini/config/config.json` (preserving `projectId`), and disables the sidecar via RPC.
+Disables `plugins["context-monitor"]` via RPC and `config.json`, removes the managed `~/.gemini/config/plugins/context-monitor` bridge (and any legacy standalone symlink), and cleans `~/.gemini/hangar/packages/context-monitor@*`.
 
 ---
 
@@ -100,9 +100,16 @@ npm test
 ```text
 antigravity-context-monitor/
 ├── package.json
-├── sidecar.json                  # Antigravity Auxiliary Pane sidecar manifest
+├── plugin.json                   # Antigravity native plugin manifest (name + assets/logo.svg)
+├── assets/
+│   └── logo.svg                  # Pixel-snapped B4-S vector logo (96px / 24px / 16px)
+├── sidecars/
+│   └── context-monitor/
+│       └── sidecar.json          # Plugin-bundled Auxiliary Pane sidecar manifest
+├── sidecar.json                  # Backward-compatible standalone sidecar manifest
 ├── hub-manifest.json             # Hangar / Sidecar Hub marketplace manifest
-├── setup.mjs                     # Cross-platform junction/symlink installer & RPC enabler
+├── setup.mjs                     # Plugin-first real-directory bridge installer & legacy migrator
+├── launch.mjs                    # Self-healing launcher (direct CLI & plugin bridge entrypoint)
 ├── server.mjs                    # Thin SidecarApp routing entrypoint
 ├── lib/
 │   ├── constants.mjs             # Ceilings, category metadata & JSON config helpers
@@ -115,7 +122,8 @@ antigravity-context-monitor/
 │   ├── mcp-manager.mjs           # MCP server toggle/refresh & customization catalog
 │   └── diagnostics.mjs           # 80-line ring-buffer log tailer, terminals & sidecars
 ├── scripts/
-│   └── validate-manifest.mjs     # hub-manifest.json & sidecar.json checks (run by npm test)
+│   ├── validate-manifest.mjs     # plugin.json, hub-manifest.json & sidecar.json checks (run by npm test)
+│   └── pack-smoke.mjs            # Offline npm pack + plugin bridge setup/uninstall smoke test
 ├── ui/
 │   ├── index.html                # Auxiliary Pane shell markup
 │   ├── styles.css                # Core theme-adaptive layout & surface styles

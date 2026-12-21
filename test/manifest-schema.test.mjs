@@ -5,7 +5,12 @@ import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSy
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { validateManifest, validateSidecarConfig } from '../scripts/validate-manifest.mjs';
+import {
+  validateDualSidecarParity,
+  validateManifest,
+  validatePluginManifest,
+  validateSidecarConfig,
+} from '../scripts/validate-manifest.mjs';
 
 const GIT_ENV_KEYS = [
   'GIT_DIR',
@@ -124,7 +129,65 @@ describe('hub-manifest.json validation', () => {
     }
   });
 
-  it('keeps package.json, hub-manifest.json, package-lock.json, and installed sidecar-kit >=1.11.0 with zero file: paths [CM-14]', () => {
+  it('accepts shipped plugin.json, assets/logo.svg, and sidecars/context-monitor/sidecar.json parity', () => {
+    const pkg = read('package.json');
+    const plugin = read('plugin.json');
+    const rootSidecar = readCommitted('sidecar.json');
+    const pluginSidecar = readCommitted('sidecars/context-monitor/sidecar.json');
+
+    assert.equal(readFileSync(join(REPO_ROOT, 'plugin.json'), 'utf8').startsWith('\uFEFF'), false);
+    assert.equal(
+      readFileSync(join(REPO_ROOT, 'sidecars', 'context-monitor', 'sidecar.json'), 'utf8').startsWith('\uFEFF'),
+      false
+    );
+    assert.deepEqual(validatePluginManifest(plugin, { packageVersion: pkg.version, repoRoot: REPO_ROOT }), []);
+    assert.equal(plugin.name, 'context-monitor');
+    assert.equal(plugin.logo, 'assets/logo.svg');
+    const logoSvg = readFileSync(join(REPO_ROOT, 'assets', 'logo.svg'), 'utf8');
+    assert.match(logoSvg, /viewBox="0 0 96 96"/);
+    assert.doesNotMatch(logoSvg, /feGaussianBlur/i);
+
+    assert.deepEqual(
+      validateSidecarConfig(pluginSidecar, { file: 'sidecars/context-monitor/sidecar.json' }),
+      []
+    );
+    assert.deepEqual(validateDualSidecarParity(rootSidecar, pluginSidecar), []);
+
+    // Negative plugin & parity assertions
+    assert.match(
+      validatePluginManifest({ ...plugin, name: 'Bad_Name' }, { repoRoot: REPO_ROOT }).join('\n'),
+      /name must match/
+    );
+    assert.match(
+      validatePluginManifest({ ...plugin, version: '9.9.9' }, { packageVersion: pkg.version, repoRoot: REPO_ROOT }).join('\n'),
+      /must match package\.json version/
+    );
+    assert.match(
+      validatePluginManifest({ ...plugin, logo: '../escape.svg' }, { repoRoot: REPO_ROOT }).join('\n'),
+      /relative path inside the repository/
+    );
+    assert.match(
+      validatePluginManifest({ ...plugin, logo: 'assets/missing.svg' }, { repoRoot: REPO_ROOT }).join('\n'),
+      /logo file not found/
+    );
+    assert.match(
+      validatePluginManifest({ ...plugin, extraBogus: true }, { repoRoot: REPO_ROOT }).join('\n'),
+      /unrecognized top-level key/
+    );
+    assert.match(
+      validateDualSidecarParity(rootSidecar, { ...pluginSidecar, args: ['launch.mjs'] }).join('\n'),
+      /\.\.\/\.\.\/launch\.mjs/
+    );
+    assert.match(
+      validateDualSidecarParity(rootSidecar, {
+        ...pluginSidecar,
+        ui_config: { views: [{ ...pluginSidecar.ui_config.views[0], show_in_toolbar: false }] },
+      }).join('\n'),
+      /show_in_toolbar/
+    );
+  });
+
+  it('keeps package.json, hub-manifest.json, plugin.json, package-lock.json, and installed sidecar-kit >=1.13.0 with zero file: paths [CM-14]', () => {
     const pkgRaw = readFileSync(new URL('../package.json', import.meta.url), 'utf8');
     const lockRaw = readFileSync(new URL('../package-lock.json', import.meta.url), 'utf8');
     assert.doesNotMatch(pkgRaw, /"file:/i);
@@ -132,12 +195,14 @@ describe('hub-manifest.json validation', () => {
 
     const pkg = JSON.parse(pkgRaw);
     const hub = read('hub-manifest.json');
+    const plugin = read('plugin.json');
     const lock = JSON.parse(lockRaw);
     const installedKit = read('node_modules/antigravity-sidecar-kit/package.json');
     const semverAtLeast113 = /^1\.(?:1[3-9]|[2-9]\d)\./;
 
     assert.match(pkg.version, /^\d+\.\d+\.\d+$/);
     assert.equal(hub.version, pkg.version);
+    assert.equal(plugin.version, pkg.version);
     assert.equal(lock.version, pkg.version);
     assert.equal(lock.lockfileVersion, 3);
     assert.equal(pkg.dependencies['antigravity-sidecar-kit'], '^1.13.0');
@@ -146,7 +211,10 @@ describe('hub-manifest.json validation', () => {
     assert.match(lock.packages?.['node_modules/antigravity-sidecar-kit']?.version || '', semverAtLeast113);
     assert.match(installedKit.version || '', semverAtLeast113);
     assert.equal(pkg.scripts?.prepare, 'git config core.hooksPath .githooks || true');
-    assert.equal(pkg.scripts?.['test:pack'], 'agy-sidecar-kit pack-smoke');
+    assert.equal(pkg.scripts?.['test:pack'], 'node scripts/pack-smoke.mjs');
+    assert.equal(Array.isArray(pkg.files) && pkg.files.includes('plugin.json'), true);
+    assert.equal(Array.isArray(pkg.files) && pkg.files.includes('assets'), true);
+    assert.equal(Array.isArray(pkg.files) && pkg.files.includes('sidecars'), true);
     assert.equal(Array.isArray(pkg.files) && pkg.files.includes('.githooks'), false);
   });
 
@@ -221,6 +289,40 @@ describe('hub-manifest.json validation', () => {
       });
       assert.notEqual(blocked.status, 0);
       assert.match(`${blocked.stderr || ''}\n${blocked.stdout || ''}`, /Blocked commit: staged sidecar\.json/);
+
+      // Unstage dirty root sidecar.json and verify plugin-bundled sidecar.json + BOM plugin.json guards
+      git('restore', '--staged', 'sidecar.json');
+      mkdirSync(join(tmpRepo, 'sidecars', 'context-monitor'), { recursive: true });
+      writeFileSync(
+        join(tmpRepo, 'sidecars', 'context-monitor', 'sidecar.json'),
+        JSON.stringify({
+          command: 'node',
+          args: ['../../launch.mjs'],
+          agent_permissions: { workspace_uris: ['file:///Users/dev/secret'] },
+        }, null, 2)
+      );
+      git('add', 'sidecars/context-monitor/sidecar.json');
+      const blockedPluginSc = spawnSync('git', ['commit', '-m', 'should fail on staged dirty plugin sidecar'], {
+        cwd: tmpRepo,
+        env: cleanGitEnv,
+        encoding: 'utf8',
+      });
+      assert.notEqual(blockedPluginSc.status, 0);
+      assert.match(
+        `${blockedPluginSc.stderr || ''}\n${blockedPluginSc.stdout || ''}`,
+        /Blocked commit: staged sidecars\/context-monitor\/sidecar\.json/
+      );
+
+      git('restore', '--staged', 'sidecars/context-monitor/sidecar.json');
+      writeFileSync(join(tmpRepo, 'plugin.json'), '\uFEFF{"name":"context-monitor"}\n', 'utf8');
+      git('add', 'plugin.json');
+      const blockedBom = spawnSync('git', ['commit', '-m', 'should fail on BOM plugin.json'], {
+        cwd: tmpRepo,
+        env: cleanGitEnv,
+        encoding: 'utf8',
+      });
+      assert.notEqual(blockedBom.status, 0);
+      assert.match(`${blockedBom.stderr || ''}\n${blockedBom.stdout || ''}`, /staged plugin\.json starts with a UTF-8 BOM/);
     } finally {
       rmSync(tmpRepo, { recursive: true, force: true });
     }

@@ -44,7 +44,7 @@ function readCommitted(file) {
 }
 
 function collectRuntimeSourceFiles(dir, out = []) {
-  const skipDirs = new Set(['node_modules', '.git', 'test', 'tests', '.idea']);
+  const skipDirs = new Set(['node_modules', '.git', 'test', 'tests', 'scripts', '.idea']);
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
     if (skipDirs.has(entry.name)) continue;
     const full = join(dir, entry.name);

@@ -1,0 +1,23 @@
+{
+  "name": "context-monitor",
+  "displayName": "Context Monitor",
+  "version": "1.10.0",
+  "description": "Live context telemetry, working-memory gauge, compaction risk, MCP control plane, and diagnostics sidecar for Google Antigravity.",
+  "logo": "assets/logo.svg",
+  "author": {
+    "name": "Arthur Cavallari",
+    "url": "https://github.com/arthurcavallari"
+  },
+  "license": "MIT",
+  "homepage": "https://github.com/arthurcavallari/antigravity-context-monitor#readme",
+  "repository": "https://github.com/arthurcavallari/antigravity-context-monitor",
+  "keywords": [
+    "antigravity",
+    "context-monitor",
+    "sidecar",
+    "telemetry",
+    "quota",
+    "tokens",
+    "diagnostics"
+  ]
+}
