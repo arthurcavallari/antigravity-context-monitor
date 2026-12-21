@@ -124,7 +124,7 @@ describe('hub-manifest.json validation', () => {
     }
   });
 
-  it('keeps package.json, hub-manifest.json, package-lock.json, and installed sidecar-kit >=1.11.0 with zero file: paths [CM-14]', () => {
+  it('keeps package.json, hub-manifest.json, package-lock.json, and installed sidecar-kit ^1.14.0 with zero file: paths [CM-14]', () => {
     const pkgRaw = readFileSync(new URL('../package.json', import.meta.url), 'utf8');
     const lockRaw = readFileSync(new URL('../package-lock.json', import.meta.url), 'utf8');
     assert.doesNotMatch(pkgRaw, /"file:/i);
@@ -134,17 +134,17 @@ describe('hub-manifest.json validation', () => {
     const hub = read('hub-manifest.json');
     const lock = JSON.parse(lockRaw);
     const installedKit = read('node_modules/antigravity-sidecar-kit/package.json');
-    const semverAtLeast113 = /^1\.(?:1[3-9]|[2-9]\d)\./;
+    const semverAtLeast114 = /^1\.(?:1[4-9]|[2-9]\d)\./;
 
     assert.match(pkg.version, /^\d+\.\d+\.\d+$/);
     assert.equal(hub.version, pkg.version);
     assert.equal(lock.version, pkg.version);
     assert.equal(lock.lockfileVersion, 3);
-    assert.equal(pkg.dependencies['antigravity-sidecar-kit'], '^1.13.0');
+    assert.equal(pkg.dependencies['antigravity-sidecar-kit'], '^1.14.0');
     assert.equal(lock.packages?.['']?.version, pkg.version);
-    assert.equal(lock.packages?.['']?.dependencies?.['antigravity-sidecar-kit'], '^1.13.0');
-    assert.match(lock.packages?.['node_modules/antigravity-sidecar-kit']?.version || '', semverAtLeast113);
-    assert.match(installedKit.version || '', semverAtLeast113);
+    assert.equal(lock.packages?.['']?.dependencies?.['antigravity-sidecar-kit'], '^1.14.0');
+    assert.match(lock.packages?.['node_modules/antigravity-sidecar-kit']?.version || '', semverAtLeast114);
+    assert.match(installedKit.version || '', semverAtLeast114);
     assert.equal(pkg.scripts?.prepare, 'git config core.hooksPath .githooks || true');
     assert.equal(pkg.scripts?.['test:pack'], 'agy-sidecar-kit pack-smoke');
     assert.equal(Array.isArray(pkg.files) && pkg.files.includes('.githooks'), false);
@@ -224,5 +224,26 @@ describe('hub-manifest.json validation', () => {
     } finally {
       rmSync(tmpRepo, { recursive: true, force: true });
     }
+  });
+
+  it('2.42.0 SidecarUIView.tab_key_params passes validateSidecarConfig on AUX_PANE and rejects reserved host query keys', () => {
+    const base = readCommitted('sidecar.json');
+    const withTabKeyParams = {
+      ...base,
+      ui_config: {
+        ...base.ui_config,
+        views: [{ ...base.ui_config.views[0], tab_key_params: ['session_tab'] }],
+      },
+    };
+    assert.deepEqual(validateSidecarConfig(withTabKeyParams), []);
+
+    const withReservedParam = {
+      ...base,
+      ui_config: {
+        ...base.ui_config,
+        views: [{ ...base.ui_config.views[0], tab_key_params: ['ConversationId'] }],
+      },
+    };
+    assert.ok(validateSidecarConfig(withReservedParam).some((e) => /reserved host iframe query parameter/.test(e)));
   });
 });

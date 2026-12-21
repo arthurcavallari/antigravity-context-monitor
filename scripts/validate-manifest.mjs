@@ -92,7 +92,7 @@ export function validateSidecarConfig(sidecar) {
     errors.push('sidecar.json: must not contain machine-local path strings');
   }
   const KNOWN_241_CLI_SKEW_WARN_RE =
-    /"(?:ui_config|uiConfig)\.views\[(\d+)\]\.(?:hide_floating_composer|hideFloatingComposer)" is not a recognized SidecarUIView field\.$/;
+    /"(?:ui_config|uiConfig)\.views\[(\d+)\]\.(?:hide_floating_composer|hideFloatingComposer|tab_key_params|tabKeyParams)" is not a recognized SidecarUIView field\.$/;
   const sidecarViews = Array.isArray(sidecar.ui_config?.views)
     ? sidecar.ui_config.views
     : Array.isArray(sidecar.uiConfig?.views)
