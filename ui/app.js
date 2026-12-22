@@ -19,7 +19,7 @@
       window.ContextMonitor.getEffectiveSearchParams?.().get('conversationId') || new URLSearchParams(window.location.search).get('conversationId') || (isFramed ? '_new' : ''),
     workspaceUris: [], subagentsExpanded: false, subagentsShowAll: false, mcpExpanded: false,
     compactionsExpanded: false, effortFitExpanded: false, culpritsExpanded: false,
-    contextHelpOpen: false, modelProfileOpen: false,
+    contextHelpOpen: false, modelProfileOpen: false, pinToToolbar: true, pendingPinToolbar: false,
     usageLens: 'plan', planUsageStyle: window.ContextMonitor.readPlanStylePref?.() || 'bars', costPlanExpanded: false, costDetailView: 'prompts', costActorsShowAll: false, costCallsShowAll: false, costBreakdownGroup: 'agents', costPromptSort: 'latest', expandedCostTurn: null, prevPrimaryTab: 'context',
     openCheckpoints: new Set(), logTailingEnabled: false, logAutoScroll: true, isProgrammaticScroll: false,
     logBuffer: [], renderedLogCount: 0, isRefreshing: false, syncError: '', diagError: '',
@@ -208,6 +208,7 @@
       syncActiveConvId(activeId);
       state.lastTotalTokens = totalUsed;
       state.latestData = data;
+      if (typeof data?.settings?.pinToToolbar === 'boolean' && !state.pendingPinToolbar) state.pinToToolbar = data.settings.pinToToolbar;
       state.isRefreshing = false;
       state.syncError = '';
       render();
@@ -229,7 +230,6 @@
 
   // Every control is a real <button>, so Enter and Space need no handler of their own.
   appRoot?.addEventListener('click', handleAppClick);
-  // Escape closes the header drawers. Focus stays where it is; the header re-render restores it by id.
   document.addEventListener?.('keydown', (e) => {
     if (e.key !== 'Escape' || e.defaultPrevented || !(state.modelProfileOpen || state.contextHelpOpen)) return;
     if (e.target?.closest?.('select')) return;

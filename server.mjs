@@ -11,7 +11,7 @@ import {
 } from 'antigravity-sidecar-kit/server';
 import { registerUiRoutes } from 'antigravity-sidecar-kit';
 import { exitWithLanguageServer } from 'antigravity-sidecar-kit/lifecycle';
-import { registerStateSyncRoutes } from 'antigravity-sidecar-kit/state-sync';
+import { registerStateSyncRoutes, getCurrentRequestContext } from 'antigravity-sidecar-kit/state-sync';
 import {
   MUTATION_ROUTES,
   SIDECAR_ID,
@@ -25,6 +25,7 @@ import { fetchFullTelemetry } from './lib/context-telemetry.mjs';
 import { fetchDiagnosticsSnapshot } from './lib/diagnostics.mjs';
 import { createExporter } from './lib/exporter.mjs';
 import { buildMcpTools, checkMonitorAuth, createMonitorMutators } from './lib/mcp-tools.mjs';
+import { applyMonitorToolbarPinUpdate, readMonitorSettings } from './lib/toolbar-pin.mjs';
 
 const sdk = await import('sidecar_sdk').catch(() => null);
 const Response = sdk?.Response || FallbackResponse;
@@ -112,6 +113,31 @@ registerUiRoutes(app, { modules: ['core', 'tabs', 'overlays', 'controls', 'surfa
 export const stateSync = createMonitorStateSync(app, isMain ? {} : { dataDir: '' });
 export const exporter = createExporter();
 
+export function createToolbarPinRouteHandler(options = {}) {
+  const { stateSync: targetSync, isMain: mainMode = false, dataDir, pluginsDir, sidecarsDir, env, immediate = false } = options;
+  return async (d, ctx) => {
+    const authErr = targetSync?.checkAuth ? targetSync.checkAuth(d, ctx) : null;
+    if (authErr) return authErr;
+    const rawVal = d?.pinToToolbar !== undefined ? d.pinToToolbar : d?.enabled;
+    if (typeof rawVal !== 'boolean') {
+      return { ok: false, status: 400, error: 'pinToToolbar must be a boolean' };
+    }
+    const effectiveDataDir = dataDir !== undefined ? dataDir : (mainMode ? undefined : '');
+    const shouldSyncManifests = options.syncManifests !== undefined
+      ? Boolean(options.syncManifests)
+      : (mainMode || Boolean(pluginsDir || sidecarsDir));
+    return applyMonitorToolbarPinUpdate(rawVal, {
+      dataDir: effectiveDataDir,
+      pluginsDir,
+      sidecarsDir,
+      ...(env ? { env } : {}),
+      res: ctx?.res || getCurrentRequestContext?.()?.res,
+      immediate,
+      syncManifests: shouldSyncManifests,
+    });
+  };
+}
+
 const handleTelemetry = async (d, ctx) => {
   const authErr = stateSync.checkAuth(d, ctx);
   if (authErr) return authErr;
@@ -122,11 +148,13 @@ const handleTelemetry = async (d, ctx) => {
     includeSubagentCost: Boolean(d?.includeSubagentCost),
   });
   if (res?.session?.cascadeId) lastActiveCascadeId = res.session.cascadeId;
-  return res;
+  const settings = isMain ? readMonitorSettings({ env: process.env }) : { pinToToolbar: true };
+  return res && typeof res === 'object' ? { ...res, settings } : res;
 };
 for (const m of ['POST', 'GET']) {
   app.api('/api/telemetry', handleTelemetry, m);
 }
+app.api('/api/settings/toolbar-pin', createToolbarPinRouteHandler({ stateSync, isMain }), 'POST');
 app.api('/api/diagnostics', async (d, ctx) => stateSync.checkAuth(d, ctx) || fetchDiagnosticsSnapshot({
   includeLogs: Boolean(d?.includeLogs),
   ...(Array.isArray(d?.steps) ? { steps: d.steps } : {}),

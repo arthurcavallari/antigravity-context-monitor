@@ -50,7 +50,9 @@ import {
   SIDECAR_ID,
   isStrictPlatformAbsolutePath,
   resolveAppDataDir,
+  resolveMonitorDataDir,
 } from './lib/constants.mjs';
+import { readMonitorSettings, syncMonitorToolbarPin } from './lib/toolbar-pin.mjs';
 
 const __filename = realpathSync(fileURLToPath(import.meta.url));
 const isMain = (() => {
@@ -657,6 +659,14 @@ export async function runContextMonitorSetup(overrides = {}) {
     version: pkgVersion,
     force,
   });
+  const effectiveDataDir = overrides.dataDir !== undefined
+    ? overrides.dataDir
+    : (Object.keys(setupPaths).length > 0 || !isSandboxed ? resolveMonitorDataDir(env) : '');
+  const persistedSettings = readMonitorSettings({ dataDir: effectiveDataDir, env });
+  syncMonitorToolbarPin(
+    join(pluginDirPath, 'sidecars', SIDECAR_ID, 'sidecar.json'),
+    persistedSettings.pinToToolbar !== false
+  );
   log(`[${SIDECAR_ID}] Installed plugin bridge ${pluginDirPath} -> ${targetSourceDir}`);
 
   try {
