@@ -105,8 +105,35 @@
     `;
   }
 
+  function renderSettingsDrawer(data, state = {}) {
+    if (!state.settingsOpen) return '';
+    const pinOn = state.pinToToolbar !== undefined
+      ? Boolean(state.pinToToolbar)
+      : data?.settings?.pinToToolbar !== false;
+    const busyAttrs = state.pendingPinToolbar ? ' aria-disabled="true" aria-busy="true"' : '';
+    return html`
+      <div id="cm-settings-drawer" class="cm-settings-drawer">
+        <div class="context-help-title">
+          <span>Settings</span>
+          <span>Toolbar</span>
+        </div>
+        <div class="cm-settings-row">
+          <div class="cm-switch-text">
+            <label id="cm-pin-toolbar-label" for="cm-pin-toolbar-toggle" class="cm-setting-title">Pin to toolbar</label>
+            <span class="cm-setting-desc">Show Context Monitor icon in chat header</span>
+          </div>
+          ${cm.switchHtml({
+            on: pinOn,
+            size: 'sm',
+            attrs: `id="cm-pin-toolbar-toggle" aria-labelledby="cm-pin-toolbar-label" title="Pin Context Monitor icon to Antigravity toolbar"${busyAttrs}`,
+          })}
+        </div>
+      </div>
+    `;
+  }
+
   function renderHeaderDrawers(data, state = {}) {
-    return html`${renderModelProfileDrawer(data, state)}${renderHelpDrawer(data, state)}`;
+    return html`${renderModelProfileDrawer(data, state)}${renderHelpDrawer(data, state)}${renderSettingsDrawer(data, state)}`;
   }
 
   function renderMcpTreeDrawer(mcp = {}, mcpExpanded = false) {
@@ -381,6 +408,7 @@
     HELP_ENTRIES,
     renderModelProfileDrawer,
     renderHelpDrawer,
+    renderSettingsDrawer,
     renderHeaderDrawers,
     renderMcpTreeDrawer,
     renderCompactionsDrawer,

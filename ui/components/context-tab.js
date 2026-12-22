@@ -8,6 +8,7 @@
   const DRAWER_TOGGLES = {
     '#model-badge-btn': 'modelProfileOpen',
     '#context-help-btn': 'contextHelpOpen',
+    '#settings-btn': 'settingsOpen',
     '#subagents-collapse-toggle': 'subagentsExpanded',
     '#subagents-show-more-btn': 'subagentsShowAll',
     '#mcp-collapse-toggle': 'mcpExpanded',
@@ -98,6 +99,31 @@
           ...(targetConversationId ? { targetConversationId } : {}),
         });
       }
+      return true;
+    }
+    if (target.closest('#cm-pin-toolbar-toggle')) {
+      if (state.pendingPinToolbar) return true;
+      const prevPin = state.pinToToolbar !== false;
+      const nextPin = !prevPin;
+      state.pinToToolbar = nextPin;
+      state.pendingPinToolbar = true;
+      render();
+      Promise.resolve()
+        .then(() => cm.apiCall('/api/settings/toolbar-pin', { pinToToolbar: nextPin }))
+        .then(() => {
+          if (state.latestData) {
+            state.latestData.settings = { ...(state.latestData.settings || {}), pinToToolbar: nextPin };
+          }
+          state.pendingPinToolbar = false;
+          render();
+          cm.showToast?.(nextPin ? 'Pinned Context Monitor to toolbar' : 'Unpinned Context Monitor from toolbar');
+        })
+        .catch((err) => {
+          state.pinToToolbar = prevPin;
+          state.pendingPinToolbar = false;
+          render();
+          cm.showToast?.(`Could not update toolbar pin: ${err?.message || err}`, true);
+        });
       return true;
     }
     if (target.closest('#new-conv-btn')) {
@@ -244,6 +270,15 @@
             aria-pressed="${activeTab === 'diagnostics' ? 'true' : 'false'}"
             title="${hasDiagnosticsAlert(state) ? 'Diagnostics (attention needed)' : 'Diagnostics: logs, terminals & sidecars'}"
           >${icon('terminal', 14)}${hasDiagnosticsAlert(state) ? html`<span class="diag-alert-dot" aria-hidden="true"></span>` : ''}</button>
+          <button
+            type="button"
+            id="settings-btn"
+            class="agy-icon-btn ${state.settingsOpen ? 'active' : ''}"
+            aria-expanded="${state.settingsOpen ? 'true' : 'false'}"
+            aria-controls="cm-settings-drawer"
+            aria-label="Settings"
+            title="Context Monitor settings"
+          >${icon('settings', 14)}</button>
           <button
             type="button"
             id="refresh-btn"
