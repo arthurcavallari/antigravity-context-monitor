@@ -633,7 +633,7 @@ html[data-host='aux'] .agy-toast {
   transform: rotate(180deg);
 }
 
-:is(.context-help-drawer, .model-profile-drawer, .cm-settings-drawer) {
+:is(.context-help-drawer, .model-profile-drawer) {
   margin: -2px 0 10px;
   padding: 10px 12px;
   border-radius: var(--radius-lg, 0.5rem);
@@ -647,23 +647,71 @@ html[data-host='aux'] .agy-toast {
   gap: 6px;
 }
 
+.cm-settings-popover {
+  width: min(280px, calc(100vw - 16px));
+  max-height: calc(100vh - 44px);
+  overflow-y: auto;
+  box-sizing: border-box;
+  padding: 10px 12px;
+  border-radius: var(--nux-radius-md, var(--radius-lg, 0.5rem));
+  border: 1px solid var(--cm-border);
+  background: var(--cm-select-menu, var(--cm-card));
+  color: var(--cm-text);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 0.35);
+}
+
+[data-theme='light'] .cm-settings-popover {
+  box-shadow: 0 8px 24px rgb(0 0 0 / 0.14);
+}
+
+[popover].cm-settings-popover:is(:popover-open, .\:popover-open) {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+@supports (position-area: block-end) {
+  #settings-btn {
+    anchor-name: --cm-settings-btn;
+  }
+
+  [popover].cm-settings-popover {
+    position-anchor: --cm-settings-btn;
+    inset: auto;
+    margin: 0;
+    position-area: block-end span-inline-start;
+    position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline;
+  }
+}
+
+@supports not (position-area: block-end) {
+  [popover].cm-settings-popover {
+    position: fixed;
+    inset-block-start: 38px;
+    inset-inline-end: 8px;
+    inset-block-end: auto;
+    inset-inline-start: auto;
+    margin: 0;
+  }
+}
+
 .cm-settings-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 8px;
 }
 
 .cm-setting-title {
   color: var(--cm-text);
-  font-size: var(--text-sm, calc(0.75rem * var(--app-font-scale, 1)));
+  font-size: var(--cm-text-title);
   font-weight: var(--font-weight-medium, 500);
   cursor: pointer;
 }
 
 .cm-setting-desc {
   color: var(--cm-muted);
-  font-size: var(--text-xs, calc(0.6875rem * var(--app-font-scale, 1)));
+  font-size: var(--cm-text-meta);
 }
 
 .context-help-title {

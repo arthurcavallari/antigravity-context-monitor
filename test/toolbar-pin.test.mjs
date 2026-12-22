@@ -180,44 +180,56 @@ test('runContextMonitorSetup preserves persisted pinToToolbar: false across plug
   }
 });
 
-test('settings drawer opens from #settings-btn, toggles #cm-pin-toolbar-toggle, and reverts on API error', async () => {
+test('settings popover opens from #settings-btn, stays mounted across header refreshes, toggles #cm-pin-toolbar-toggle, and reverts on API error', async () => {
   const calls = [];
   let failNext = false;
-  const { cm, root, toasts } = loadUiDom(async (path, body) => {
+  const { document, cm, root, toasts } = loadUiDom(async (path, body) => {
     calls.push({ path, body });
     if (failNext) throw new Error('disk full');
     return { ok: true, settings: body };
   });
 
   const data = { model: { badgeLabel: 'Gemini' }, context: {}, settings: { pinToToolbar: true } };
-  const state = { activeTab: 'context', settingsOpen: false, pinToToolbar: true, pendingPinToolbar: false, latestData: data };
-  const render = () => cm.setHtml(root, cm.renderTopHeaderAndTabs(data, state));
+  const state = { activeTab: 'context', pinToToolbar: true, pendingPinToolbar: false, latestData: data };
+  const render = () => {
+    cm.ensureShellMounted(root, state, () => {}, () => {});
+    cm.setHtml(document.getElementById('card-header-slot'), cm.renderTopHeaderAndTabs(data, state));
+  };
   render();
 
-  const settingsBtn = root.querySelector('#settings-btn');
+  const settingsBtn = document.getElementById('settings-btn');
+  const popover = document.getElementById('settings-popover');
   assert.ok(settingsBtn, 'Expected #settings-btn in header');
-  assert.equal(root.querySelector('#cm-settings-drawer'), null);
+  assert.ok(popover, 'Expected #settings-popover in shell');
+  assert.equal(settingsBtn.getAttribute('popovertarget'), 'settings-popover');
+  assert.equal(settingsBtn.hasAttribute('aria-haspopup'), false);
+  assert.equal(popover.getAttribute('popover'), 'auto');
+  assert.equal(popover.classList.contains(':popover-open'), false);
 
   cm.handleContextClick(settingsBtn, state, () => {}, () => {}, () => {}, render);
-  assert.equal(state.settingsOpen, true);
-  assert.ok(root.querySelector('#cm-settings-drawer'));
-  assert.equal(root.querySelector('#cm-pin-toolbar-toggle').getAttribute('aria-checked'), 'true');
+  assert.equal(popover.classList.contains(':popover-open'), true);
+  assert.equal(document.getElementById('cm-pin-toolbar-toggle').getAttribute('aria-checked'), 'true');
+
+  // Re-rendering header keeps popover node & open state intact
+  render();
+  assert.strictEqual(document.getElementById('settings-popover'), popover);
+  assert.equal(popover.classList.contains(':popover-open'), true);
 
   // Toggle off succeeds
-  cm.handleContextClick(root.querySelector('#cm-pin-toolbar-toggle'), state, () => {}, () => {}, () => {}, render);
+  cm.handleContextClick(document.getElementById('cm-pin-toolbar-toggle'), state, () => {}, () => {}, () => {}, render);
   await new Promise((r) => setTimeout(r, 10));
   assert.equal(calls[0].path, '/api/settings/toolbar-pin');
   assert.equal(calls[0].body.pinToToolbar, false);
   assert.equal(state.pinToToolbar, false);
-  assert.equal(root.querySelector('#cm-pin-toolbar-toggle').getAttribute('aria-checked'), 'false');
+  assert.equal(document.getElementById('cm-pin-toolbar-toggle').getAttribute('aria-checked'), 'false');
   assert.match(toasts.at(-1).msg, /Unpinned/i);
 
   // Toggle on fails -> reverts to false
   failNext = true;
-  cm.handleContextClick(root.querySelector('#cm-pin-toolbar-toggle'), state, () => {}, () => {}, () => {}, render);
+  cm.handleContextClick(document.getElementById('cm-pin-toolbar-toggle'), state, () => {}, () => {}, () => {}, render);
   await new Promise((r) => setTimeout(r, 10));
   assert.equal(state.pinToToolbar, false);
   assert.equal(state.pendingPinToolbar, false);
-  assert.equal(root.querySelector('#cm-pin-toolbar-toggle').getAttribute('aria-checked'), 'false');
+  assert.equal(document.getElementById('cm-pin-toolbar-toggle').getAttribute('aria-checked'), 'false');
   assert.equal(toasts.at(-1).isErr, true);
 });

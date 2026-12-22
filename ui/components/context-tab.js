@@ -8,7 +8,6 @@
   const DRAWER_TOGGLES = {
     '#model-badge-btn': 'modelProfileOpen',
     '#context-help-btn': 'contextHelpOpen',
-    '#settings-btn': 'settingsOpen',
     '#subagents-collapse-toggle': 'subagentsExpanded',
     '#subagents-show-more-btn': 'subagentsShowAll',
     '#mcp-collapse-toggle': 'mcpExpanded',
@@ -101,12 +100,22 @@
       }
       return true;
     }
+    if (target.closest('#settings-btn')) {
+      const popoverEl = typeof document !== 'undefined' ? document.getElementById?.('settings-popover') : null;
+      const proto = typeof HTMLElement !== 'undefined' ? HTMLElement.prototype : null;
+      const hasNative = Boolean(proto && Object.hasOwn(proto, 'popover') && typeof popoverEl?.showPopover === 'function');
+      if (!hasNative) {
+        popoverEl?.classList?.toggle?.(':popover-open');
+      }
+      return true;
+    }
     if (target.closest('#cm-pin-toolbar-toggle')) {
       if (state.pendingPinToolbar) return true;
       const prevPin = state.pinToToolbar !== false;
       const nextPin = !prevPin;
       state.pinToToolbar = nextPin;
       state.pendingPinToolbar = true;
+      syncSettingsPopover(state);
       render();
       Promise.resolve()
         .then(() => cm.apiCall('/api/settings/toolbar-pin', { pinToToolbar: nextPin }))
@@ -115,12 +124,14 @@
             state.latestData.settings = { ...(state.latestData.settings || {}), pinToToolbar: nextPin };
           }
           state.pendingPinToolbar = false;
+          syncSettingsPopover(state);
           render();
           cm.showToast?.(nextPin ? 'Pinned Context Monitor to toolbar' : 'Unpinned Context Monitor from toolbar');
         })
         .catch((err) => {
           state.pinToToolbar = prevPin;
           state.pendingPinToolbar = false;
+          syncSettingsPopover(state);
           render();
           cm.showToast?.(`Could not update toolbar pin: ${err?.message || err}`, true);
         });
@@ -147,10 +158,24 @@
     btn.classList.toggle('danger', risk === 'danger');
   }
 
+  function syncSettingsPopover(state = {}) {
+    const toggleEl = typeof document !== 'undefined' ? document.getElementById?.('cm-pin-toolbar-toggle') : null;
+    if (!toggleEl) return;
+    cm.setSwitch?.(toggleEl, state.pinToToolbar !== false);
+    if (state.pendingPinToolbar) {
+      toggleEl.setAttribute?.('aria-disabled', 'true');
+      toggleEl.setAttribute?.('aria-busy', 'true');
+    } else {
+      toggleEl.removeAttribute?.('aria-disabled');
+      toggleEl.removeAttribute?.('aria-busy');
+    }
+  }
+
   function ensureShellMounted(appRoot, state, resetPinTracking, refreshTelemetry) {
     if (!appRoot) return;
     if (document.getElementById('card-tab-slot')) {
       syncSessionBar(state);
+      syncSettingsPopover(state);
       return;
     }
     document.getElementById('action-msg-slot')?.remove?.();
@@ -175,9 +200,26 @@
               aria-label="Start a new conversation"
             >${icon('add', 14)}</button>
           </footer>
+          <div id="settings-popover" popover="auto" class="cm-settings-popover" aria-label="Context Monitor settings">
+            <div class="agy-card-section-bar">
+              <span>Appearance &amp; Toolbar</span>
+            </div>
+            <div class="cm-settings-row">
+              <div class="cm-switch-text">
+                <label id="cm-pin-toolbar-label" for="cm-pin-toolbar-toggle" class="cm-setting-title">Pin to toolbar</label>
+                <span class="cm-setting-desc">Show Context Monitor icon in chat header</span>
+              </div>
+              ${switchHtml({
+                on: state.pinToToolbar !== false,
+                size: 'sm',
+                attrs: 'id="cm-pin-toolbar-toggle" aria-labelledby="cm-pin-toolbar-label" title="Pin Context Monitor icon to Antigravity toolbar"',
+              })}
+            </div>
+          </div>
         </section>
       `,
     );
+    syncSettingsPopover(state);
     const sel = document.getElementById('session-select');
     if (!sel) return;
     // Hold option rebuilds while the picker has focus, so a menu opened from the keyboard
@@ -273,11 +315,10 @@
           <button
             type="button"
             id="settings-btn"
-            class="agy-icon-btn ${state.settingsOpen ? 'active' : ''}"
-            aria-expanded="${state.settingsOpen ? 'true' : 'false'}"
-            aria-controls="cm-settings-drawer"
-            aria-label="Settings"
-            title="Context Monitor settings"
+            class="agy-icon-btn"
+            popovertarget="settings-popover"
+            aria-label="Context Monitor Settings"
+            title="Context Monitor Settings"
           >${icon('settings', 14)}</button>
           <button
             type="button"
