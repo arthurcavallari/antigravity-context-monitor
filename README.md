@@ -1,9 +1,9 @@
-<h1><img src="./assets/logo.svg" alt="Context Monitor logo" width="28" height="28" align="absmiddle" /> Antigravity Context Monitor</h1>
+<h1><img src="https://raw.githubusercontent.com/arthurcavallari/antigravity-context-monitor/main/assets/logo.svg" alt="Context Monitor logo" width="28" height="28" align="absmiddle" /> Antigravity Context Monitor</h1>
 
 <p>
   <a href="https://www.npmjs.com/package/antigravity-context-monitor"><img src="https://img.shields.io/npm/v/antigravity-context-monitor?logo=npm&color=cb3837" alt="npm version" height="20"></a>
   <a href="https://github.com/arthurcavallari/antigravity-context-monitor/actions/workflows/test.yml"><img src="https://github.com/arthurcavallari/antigravity-context-monitor/actions/workflows/test.yml/badge.svg" alt="Tests" height="20"></a>
-  <img src="https://img.shields.io/badge/Antigravity-2.0%E2%80%932.38.0-4285F4?logo=google&logoColor=white" alt="Antigravity 2.0–2.38.0" height="20">
+  <img src="https://img.shields.io/badge/Antigravity-2.0%E2%80%932.42.0-4285F4?logo=google&logoColor=white" alt="Antigravity 2.0–2.42.0" height="20">
   <img src="https://img.shields.io/node/v/antigravity-context-monitor?logo=nodedotjs&logoColor=white&color=339933" alt="Node.js version" height="20">
   <a href="./LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="License: MIT" height="20"></a>
   <a href="https://github.com/sponsors/arthurcavallari"><img src="https://img.shields.io/badge/Sponsor-%E2%9D%A4-ea4aaa?logo=githubsponsors&logoColor=white" alt="Sponsor on GitHub" height="20"></a>
@@ -24,19 +24,24 @@ Mounts natively in Antigravity's Auxiliary (right-hand) Pane (`SIDECAR_UI_ENTRYP
 - **Prompt & Thinking Effort Fit Advisor**: Analyzes per-turn trajectory telemetry to surface when a prompt is over-provisioned (`unused_effort`, `loop_tax`, `housekeeping`) or under-provisioned (`thrashing`), with phase-split bars comparing planning/edits against routine file/command read loops.
 - **Largest Items in Context**: Highlights the top 5 largest active conversation steps (with file/command descriptions and relative bars) and system prompt sections.
 - **Turn Performance Strip**: Displays latest-turn TTFT, streaming throughput (`tok/s`), dual-segment output vs. reasoning ratio, compaction counter, and API retry counts.
+- **Subagent & Native Swarm Telemetry**: Drills into `L1`/`L2` subagent trees, native `/swarm` worker conversations, and dual-model Orchestrator/Executor runs without hydrating unloaded historical trajectories.
 - **Dual Plan Usage & AI Credits**: Side-by-side 5-hour and weekly quota progress bars with reset countdowns for both Gemini and Claude/GPT model groups, plus live Google One AI Credit balance, session burn, and one-click Overage toggle.
 
-### 2. MCP & Budgets Tab
+### 2. Usage & Cost Tab
+- **Per-Turn & Session Cost Estimator**: Estimates API-equivalent USD spend across Gemini (including **Gemini Helium**, Carbon, Neon, Hydrogen, and Nano Banana image output tokens) and Claude models, with local rate override support (`model-rates.json`) and safe handling of `MODEL_PLACEHOLDER_*` worker slugs.
+- **Persistent Cost Ledger & Export**: Aggregates per-round and per-prompt totals with Markdown usage report export.
+
+### 3. MCP & Budgets Tab
 - **Customization Token Budgets**: Tracks live token consumption against configured `customizationTokenBudget` (Skills) and `rulesTokenBudget` (Rules), plus single-message input cap.
 - **Live MCP Server Controls**: Lists all configured standalone and plugin MCP servers with eager vs. deferred tool counts, estimated token footprint, error diagnostics, individual enable/disable switches, and per-server or global reload actions.
 
-### 3. Diagnostics Tab
+### 4. Diagnostics Tab
 - **Opt-In Memory-Safe Log Tailer**: 80-line ring buffer tailing Language Server diagnostic logs (with severity highlighting for HTTP `429` / `RESOURCE_EXHAUSTED` and auto-scroll lock). Off by default to conserve memory.
 - **Background Terminal Reaper**: Inspects active background terminals (`PID`, title, workspace) with one-click process termination.
 - **Sidecar Process Matrix**: Displays running/errored status and ports for all registered Antigravity sidecars with one-click restart controls.
 
 ### Custom models
-Models added with [antigravity-add-model](https://github.com/vahapogut/antigravity-add-model) (IDs starting with `custom-`) run on your own provider, so the monitor doesn't treat them as Gemini or Claude:
+Native BYOM models (`custom_models` / `CUSTOM_*_COMPAT` providers in Antigravity `2.31.0+`) and models added with [antigravity-add-model](https://github.com/vahapogut/antigravity-add-model) (IDs starting with `custom-`) run on your own provider, so the monitor doesn't treat them as Gemini or Claude:
 - The context bar uses the autocompact ceiling Antigravity reports. The model's own window is set by your provider, so no native window is shown.
 - No plan-usage group is marked **Active**, because these requests don't count against Google's limits.
 - The prompt and effort fit advisor skips these turns. Its thresholds are calibrated on Antigravity's built-in models, and it never recommends a custom model.
@@ -48,7 +53,7 @@ This is based on reading antigravity-add-model's source. It hasn't been tested l
 
 ## Requirements
 
-- **Google Antigravity** `2.0` – `2.33.0` (Desktop / IDE with `SidecarManager` support)
+- **Google Antigravity** `2.0` – `2.42.0` (Desktop / IDE with `SidecarManager` support)
 - **Node.js** `>= 20.13.0` (one runtime dependency, [`antigravity-sidecar-kit`](https://github.com/arthurcavallari/antigravity-sidecar-kit), plus Antigravity's built-in `sidecar_sdk`)
 
 ---
@@ -113,19 +118,27 @@ antigravity-context-monitor/
 ├── server.mjs                    # Thin SidecarApp routing entrypoint
 ├── lib/
 │   ├── constants.mjs             # Ceilings, category metadata & JSON config helpers
+│   ├── model-catalog.mjs         # Live model catalog, Helium/Carbon/Neon ceilings & fallbacks
 │   ├── session-resolver.mjs      # Active trajectory selection & model metadata resolution
-│   ├── context-telemetry.mjs     # Context window breakdown & telemetry orchestrator
+│   ├── context-telemetry.mjs     # Context window breakdown, subagent/swarm & telemetry orchestrator
+│   ├── cost-estimator.mjs        # Per-invocation USD pricing & Gemini Helium/Claude rate resolution
+│   ├── cost-ledger.mjs           # Persistent usage/cost ledger & Markdown report builder
 │   ├── turn-insights.mjs         # Turn performance metrics & customization token budgets
+│   ├── turn-telemetry-reporter.mjs # Opt-in anonymous Hangar model calibration reporter
 │   ├── context-inspector.mjs     # Compaction checkpoint history & largest context items
 │   ├── effort-advisor.mjs        # Model & thinking effort fit classifier
 │   ├── plan-quota.mjs            # 5h/weekly plan usage & Google One AI Credits controller
 │   ├── mcp-manager.mjs           # MCP server toggle/refresh & customization catalog
+│   ├── mcp-tools.mjs             # Sidecar MCP inspection tools
+│   ├── rpc-cache.mjs             # Shared TTL Language Server RPC cache
+│   ├── exporter.mjs              # Diagnostics & usage report export helpers
 │   └── diagnostics.mjs           # 80-line ring-buffer log tailer, terminals & sidecars
 ├── scripts/
 │   ├── validate-manifest.mjs     # plugin.json, hub-manifest.json & sidecar.json checks (run by npm test)
 │   └── pack-smoke.mjs            # Offline npm pack + plugin bridge setup/uninstall smoke test
 ├── ui/
 │   ├── index.html                # Auxiliary Pane shell markup
+│   ├── theme-boot.js             # First-paint Onyx theme hydration
 │   ├── styles.css                # Core theme-adaptive layout & surface styles
 │   ├── components.css            # Tab bar, drawer, badge, card & log console styles
 │   ├── core.js                   # Authenticated fetch wrapper, theme sync & UI utilities
@@ -133,16 +146,11 @@ antigravity-context-monitor/
 │   └── components/
 │       ├── context-tab.js        # Tab 1: Header, context window, perf strip & plan usage
 │       ├── context-drawers.js    # Expandable drawers (profile, MCP, compactions, fit, culprits)
-│       ├── mcp-budgets-tab.js    # Tab 2: Skills/Rules budgets & MCP server matrix
-│       └── diagnostics-tab.js    # Tab 3: Log tailer, terminals & sidecars
-└── test/
-    ├── context-telemetry.test.mjs
-    ├── plan-quota.test.mjs
-    ├── turn-insights.test.mjs
-    ├── effort-advisor.test.mjs
-    ├── mcp-diagnostics.test.mjs
-    ├── ui-render.test.mjs
-    └── manifest-schema.test.mjs
+│       ├── subagent-drawer.js    # L1/L2 subagent & native swarm drill-down drawer
+│       ├── cost-tab.js           # Tab 2: Usage, cost breakdown & Markdown export
+│       ├── mcp-budgets-tab.js    # Tab 3: Skills/Rules budgets & MCP server matrix
+│       └── diagnostics-tab.js    # Tab 4: Log tailer, terminals & sidecars
+└── test/                         # node:test unit, UI, accessibility, cost & manifest suites
 ```
 
 ---
