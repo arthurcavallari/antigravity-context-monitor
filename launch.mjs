@@ -34,8 +34,20 @@ export const LAUNCHER_CONFIG = Object.freeze({
 export async function startContextMonitorLauncher(overrides = {}) {
   const run = overrides.runLauncher || (await import('antigravity-sidecar-kit/launcher')).runSidecarLauncher;
   const env = overrides.env || process.env;
+  const rawEnvId = typeof env?.ANTIGRAVITY_SIDECAR_ID === 'string' ? env.ANTIGRAVITY_SIDECAR_ID.trim() : '';
+  const envSidecarId =
+    rawEnvId === LAUNCHER_CONFIG.sidecarId || /^[a-z0-9][a-z0-9._-]*\/context-monitor$/i.test(rawEnvId)
+      ? rawEnvId
+      : '';
+  const sidecarId = overrides.sidecarId || envSidecarId || LAUNCHER_CONFIG.sidecarId;
   const port = Number(overrides.port || env.ANTIGRAVITY_SIDECAR_WEB_PORT || LAUNCHER_CONFIG.port);
-  return run({ ...LAUNCHER_CONFIG, ...overrides, port, env: { ...env, ANTIGRAVITY_SIDECAR_WEB_PORT: String(port) } });
+  return run({
+    ...LAUNCHER_CONFIG,
+    ...overrides,
+    sidecarId,
+    port,
+    env: { ...env, ANTIGRAVITY_SIDECAR_WEB_PORT: String(port) },
+  });
 }
 
 export function verifyLauncherToken(providedToken, expectedToken = process.env.ANTIGRAVITY_SIDECAR_UI_TOKEN || '') {
@@ -102,17 +114,36 @@ export function createMissingDepsFallbackServer({
   return srv;
 }
 
-if (isMain) {
+export async function runContextMonitorLauncherMain(overrides = {}) {
+  const exitFn = overrides.exitFn || process.exit;
+  const env = overrides.env || process.env;
   try {
-    process.exit((await startContextMonitorLauncher()) ?? 0);
+    const code = (await startContextMonitorLauncher(overrides)) ?? 0;
+    exitFn(code);
+    return code;
   } catch (err) {
-    const port = Number(process.env.ANTIGRAVITY_SIDECAR_WEB_PORT || LAUNCHER_CONFIG.port);
+    const port = Number(overrides.port || env.ANTIGRAVITY_SIDECAR_WEB_PORT || LAUNCHER_CONFIG.port);
     if (!port || existsSync(join(__dirname, 'node_modules', 'antigravity-sidecar-kit', 'lib', 'launcher.mjs'))) {
       console.error('[context-monitor] Launcher failed:', err?.message || err);
-      process.exit(1);
+      exitFn(1);
+      return 1;
     }
-    createMissingDepsFallbackServer({
-      onRetry: (srv) => srv.close(() => process.exit(1)),
-    }).listen(port, '127.0.0.1');
+    const srv = createMissingDepsFallbackServer({
+      expectedToken: env.ANTIGRAVITY_SIDECAR_UI_TOKEN || '',
+      onRetry: (s) => {
+        s.close(() => exitFn(1));
+        s.closeAllConnections?.();
+      },
+    });
+    srv.on('error', (listenErr) => {
+      console.error('[context-monitor] Fallback launcher server failed:', listenErr?.message || listenErr);
+      exitFn(1);
+    });
+    srv.listen(port, '127.0.0.1');
+    return srv;
   }
+}
+
+if (isMain) {
+  await runContextMonitorLauncherMain();
 }

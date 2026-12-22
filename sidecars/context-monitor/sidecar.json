@@ -1,0 +1,28 @@
+{
+  "command": "node",
+  "args": [
+    "../../launch.mjs"
+  ],
+  "display_name": "Context Monitor",
+  "description": "Live context telemetry, working-memory gauge, compaction risk, MCP control plane, and diagnostics sidecar for Google Antigravity.",
+  "has_web_ui": true,
+  "restart_policy": "always",
+  "ui_config": {
+    "display_name": "Context Monitor",
+    "views": [
+      {
+        "entrypoint": "SIDECAR_UI_ENTRYPOINT_AUX_PANE",
+        "path": "/",
+        "title": "Context Monitor",
+        "show_in_toolbar": true,
+        "hide_floating_composer": true
+      }
+    ]
+  },
+  "agent_permissions": {
+    "workspace_uris": []
+  },
+  "sandbox": {
+    "disable_sandbox": true
+  }
+}

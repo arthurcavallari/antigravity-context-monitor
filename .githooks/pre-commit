@@ -8,26 +8,35 @@ try {
   process.exit(0);
 }
 const files = staged.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
-if (!files.includes("sidecar.json")) process.exit(0);
-const raw = execFileSync("git", ["show", ":sidecar.json"], { encoding: "utf8" });
-const cleaned = raw.replace(/https?:\/\/[^\s"\x27\x60<>\\]+/gi, "");
-const hasLocalPath = /(?:file:\/\/\/?|(?:^|["\x27\s(]))(?:\/(?:Users|home)\/|[A-Za-z]:(?:\/|\\\\))/m.test(cleaned);
-let hasWsUris = false;
-try {
-  const sc = JSON.parse(raw.replace(/^\uFEFF/, ""));
-  for (const u of [
-    sc?.agent_permissions?.workspace_uris,
-    sc?.agent_permissions?.workspaceUris,
-    sc?.agentPermissions?.workspace_uris,
-    sc?.agentPermissions?.workspaceUris,
-  ]) {
-    if (Array.isArray(u) ? u.length > 0 : Boolean(u)) hasWsUris = true;
+const sidecarFiles = ["sidecar.json", "sidecars/context-monitor/sidecar.json"].filter((f) => files.includes(f));
+for (const file of sidecarFiles) {
+  const raw = execFileSync("git", ["show", `:${file}`], { encoding: "utf8" });
+  const cleaned = raw.replace(/https?:\/\/[^\s"\x27\x60<>\\]+/gi, "");
+  const hasLocalPath = /(?:file:\/\/\/?|(?:^|["\x27\s(]))(?:\/(?:Users|home)\/|[A-Za-z]:(?:\/|\\\\))/m.test(cleaned);
+  let hasWsUris = false;
+  try {
+    const sc = JSON.parse(raw.replace(/^\uFEFF/, ""));
+    for (const u of [
+      sc?.agent_permissions?.workspace_uris,
+      sc?.agent_permissions?.workspaceUris,
+      sc?.agentPermissions?.workspace_uris,
+      sc?.agentPermissions?.workspaceUris,
+    ]) {
+      if (Array.isArray(u) ? u.length > 0 : Boolean(u)) hasWsUris = true;
+    }
+  } catch {
+    hasWsUris = true;
   }
-} catch {
-  hasWsUris = true;
+  if (raw.startsWith("\uFEFF") || hasLocalPath || hasWsUris) {
+    console.error(`Blocked commit: staged ${file} contains workspace_uris, machine-local paths, or a UTF-8 BOM. Run: git restore --staged ${file}`);
+    process.exit(1);
+  }
 }
-if (hasLocalPath || hasWsUris) {
-  console.error("Blocked commit: staged sidecar.json contains workspace_uris or machine-local paths. Run: git restore --staged sidecar.json");
-  process.exit(1);
+if (files.includes("plugin.json")) {
+  const rawPlugin = execFileSync("git", ["show", ":plugin.json"], { encoding: "utf8" });
+  if (rawPlugin.startsWith("\uFEFF")) {
+    console.error("Blocked commit: staged plugin.json starts with a UTF-8 BOM. Rewrite as UTF-8 without BOM.");
+    process.exit(1);
+  }
 }
 '

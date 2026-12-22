@@ -14,6 +14,7 @@ import { exitWithLanguageServer } from 'antigravity-sidecar-kit/lifecycle';
 import { registerStateSyncRoutes } from 'antigravity-sidecar-kit/state-sync';
 import {
   MUTATION_ROUTES,
+  SIDECAR_ID,
   UI_STATIC_ASSETS,
   createSidecarAppInstance,
   resolveAppDataDir,
@@ -29,6 +30,7 @@ const sdk = await import('sidecar_sdk').catch(() => null);
 const Response = sdk?.Response || FallbackResponse;
 const __filename = realpathSync(fileURLToPath(import.meta.url));
 const UI_DIR = join(dirname(__filename), 'ui');
+const ASSETS_DIR = join(dirname(__filename), 'assets');
 let isMain = false;
 try {
   isMain = realpathSync(resolve(process.argv[1])) === __filename;
@@ -65,7 +67,7 @@ export function createMonitorStateSync(targetApp, options = {}) {
   }
   const disablePersistence = options.dataDir === '' || options.dataDir === false;
   sync = registerStateSyncRoutes(targetApp, {
-    sidecarId: 'context-monitor',
+    sidecarId: SIDECAR_ID,
     initialState: () => ({ lastMutationAt: 0, lastAction: null }),
     mcpTools,
     resolveConversation,
@@ -93,6 +95,16 @@ export const app = createSidecarAppInstance(sdk);
 for (const [route, file, type] of UI_STATIC_ASSETS) {
   app.page(route, createAssetHandler(UI_DIR, file, type, { ResponseClass: Response }));
 }
+const logoHandler = createAssetHandler(ASSETS_DIR, 'logo.svg', 'image/svg+xml', { ResponseClass: Response });
+app.page('/logo.svg', async (req) => {
+  const res = await logoHandler(req);
+  if (!res || res.status !== 200) return res;
+  return new Response(res.body, {
+    status: res.status,
+    contentType: res.contentType || 'image/svg+xml',
+    headers: { ...(res.headers || {}), 'Cache-Control': 'private, max-age=300' },
+  });
+});
 app.page('/compiled_tailwind.css', createAgyCssHandler({ ResponseClass: Response }));
 app.page('/shell.css', createShellCssHandler({ ResponseClass: Response }));
 app.page('/shell.js', createShellClientHandler({ ResponseClass: Response }));

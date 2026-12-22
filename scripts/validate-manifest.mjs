@@ -1,14 +1,14 @@
 #!/usr/bin/env node
 /**
- * @fileoverview Validates hub-manifest.json and sidecar.json. Hangar reads hub-manifest.json to install
- * and trigger this sidecar, so a broken or unsafe manifest reaches users on the next release; CI runs
- * this on every push and PR.
+ * @fileoverview Validates hub-manifest.json, plugin.json, assets/logo.svg, root sidecar.json,
+ * and plugin-bundled sidecars/context-monitor/sidecar.json. CI and prepack run this on every
+ * push, PR, and npm publish.
  *
  * Usage: node scripts/validate-manifest.mjs [path/to/hub-manifest.json]
  */
 
-import { readFileSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { existsSync, lstatSync, readFileSync, realpathSync } from 'node:fs';
+import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { hasMachineLocalPath } from 'antigravity-sidecar-kit/scanner';
 import { validateSidecarJson } from 'antigravity-sidecar-kit/validator';
@@ -17,8 +17,24 @@ const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const SEMVER = /^\d+\.\d+\.\d+(?:-[0-9a-z.-]+)?$/i;
 // Same shape sanitizeSidecarId() produces, so the id always installs under its own name
 const SIDECAR_ID = /^[a-z0-9][a-z0-9_-]*$/;
+const PLUGIN_NAME = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const TIERS = new Set(['TIER_1_TELEMETRY', 'TIER_2_LOCAL_TOOLING', 'TIER_3_AGENT_CONTROL']);
 const RESERVED_IDS = new Set(['hangar', 'sidecar-hub']);
+const ALLOWED_PLUGIN_KEYS = new Set([
+  '$schema',
+  'name',
+  'displayName',
+  'description',
+  'version',
+  'author',
+  'license',
+  'homepage',
+  'repository',
+  'keywords',
+  'logo',
+  'disabled',
+  'suggestedPrompts',
+]);
 
 const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const isNonEmptyString = (v) => typeof v === 'string' && v.trim() !== '';
@@ -71,10 +87,10 @@ export function validateManifest(manifest, { packageVersion } = {}) {
 }
 
 /** Returns a list of problems with sidecar.json, which the Language Server launches from. */
-export function validateSidecarConfig(sidecar) {
-  if (!isObject(sidecar)) return ['sidecar.json must be a JSON object'];
+export function validateSidecarConfig(sidecar, { file = 'sidecar.json' } = {}) {
+  if (!isObject(sidecar)) return [`${file} must be a JSON object`];
   const errors = [];
-  if (!isNonEmptyString(sidecar.command)) errors.push('sidecar.json: command is required');
+  if (!isNonEmptyString(sidecar.command)) errors.push(`${file}: command is required`);
   const hasWsUris = [
     sidecar.agent_permissions?.workspace_uris,
     sidecar.agentPermissions?.workspaceUris,
@@ -82,14 +98,14 @@ export function validateSidecarConfig(sidecar) {
     sidecar.agentPermissions?.workspace_uris,
   ].some((u) => (Array.isArray(u) ? u.length > 0 : Boolean(u)));
   if (hasWsUris) {
-    errors.push('sidecar.json: agent_permissions.workspace_uris must be empty ([])');
+    errors.push(`${file}: agent_permissions.workspace_uris must be empty ([])`);
   }
   const rawSidecar = JSON.stringify(sidecar);
   if (
     hasMachineLocalPath(rawSidecar) ||
     /file:\/\/\//i.test(rawSidecar.replace(/https?:\/\/[^\s"'`<>\\]+/gi, ''))
   ) {
-    errors.push('sidecar.json: must not contain machine-local path strings');
+    errors.push(`${file}: must not contain machine-local path strings`);
   }
   const KNOWN_241_CLI_SKEW_WARN_RE =
     /"(?:ui_config|uiConfig)\.views\[(\d+)\]\.(?:hide_floating_composer|hideFloatingComposer|tab_key_params|tabKeyParams)" is not a recognized SidecarUIView field\.$/;
@@ -98,7 +114,7 @@ export function validateSidecarConfig(sidecar) {
     : Array.isArray(sidecar.uiConfig?.views)
       ? sidecar.uiConfig.views
       : [];
-  const kitCheck = validateSidecarJson(sidecar, { file: 'sidecar.json' });
+  const kitCheck = validateSidecarJson(sidecar, { file });
   for (const err of kitCheck.errors || []) {
     if (err?.message && !errors.includes(err.message)) errors.push(err.message);
   }
@@ -117,25 +133,120 @@ export function validateSidecarConfig(sidecar) {
   return errors;
 }
 
+/** Validates plugin.json schema, version parity, and contained logo file existence. */
+export function validatePluginManifest(plugin, { packageVersion, repoRoot = REPO_ROOT } = {}) {
+  const errors = [];
+  if (!isObject(plugin)) return ['plugin.json must be a JSON object'];
+
+  if (!PLUGIN_NAME.test(String(plugin.name || ''))) {
+    errors.push(`plugin.json: name must match ${PLUGIN_NAME}`);
+  }
+  if (!isNonEmptyString(plugin.displayName)) {
+    errors.push('plugin.json: displayName is required');
+  }
+  if (!SEMVER.test(String(plugin.version || ''))) {
+    errors.push('plugin.json: version must be semver');
+  }
+  if (packageVersion && plugin.version !== packageVersion) {
+    errors.push(`plugin.json: version (${plugin.version}) must match package.json version (${packageVersion})`);
+  }
+  if (!isNonEmptyString(plugin.logo)) {
+    errors.push('plugin.json: logo is required');
+  } else if (repoRoot) {
+    const rawLogo = plugin.logo.trim();
+    if (/^[\\/]|^[a-z]:/i.test(rawLogo) || rawLogo.split(/[\\/]/).includes('..')) {
+      errors.push(`plugin.json: logo "${rawLogo}" must be a relative path inside the repository`);
+    } else {
+      const rootReal = realpathSync(resolve(repoRoot));
+      const logoPath = resolve(rootReal, rawLogo);
+      const rel = relative(rootReal, logoPath);
+      if (!rel || rel.startsWith('..') || isAbsolute(rel) || !existsSync(logoPath)) {
+        errors.push(`plugin.json: logo file not found inside repository (${rawLogo})`);
+      } else {
+        const st = lstatSync(logoPath);
+        if (st.isSymbolicLink() || !st.isFile() || st.size === 0) {
+          errors.push(`plugin.json: logo must be a non-empty regular file (${rawLogo})`);
+        } else {
+          const logoReal = realpathSync(logoPath);
+          const relReal = relative(rootReal, logoReal);
+          if (!relReal || relReal.startsWith('..') || isAbsolute(relReal)) {
+            errors.push(`plugin.json: logo resolves outside the repository (${rawLogo})`);
+          }
+        }
+      }
+    }
+  }
+  for (const key of Object.keys(plugin)) {
+    if (!ALLOWED_PLUGIN_KEYS.has(key)) {
+      errors.push(`plugin.json: unrecognized top-level key "${key}"`);
+    }
+  }
+  return errors;
+}
+
+/** Verifies root sidecar.json and sidecars/context-monitor/sidecar.json share identical view contract. */
+export function validateDualSidecarParity(rootSidecar, pluginSidecar) {
+  const errors = [];
+  if (!isObject(rootSidecar) || !isObject(pluginSidecar)) {
+    return ['Both root sidecar.json and sidecars/context-monitor/sidecar.json must be JSON objects'];
+  }
+  if (!Array.isArray(pluginSidecar.args) || !pluginSidecar.args.includes('../../launch.mjs')) {
+    errors.push('sidecars/context-monitor/sidecar.json: args must invoke "../../launch.mjs"');
+  }
+  const rootView = rootSidecar.ui_config?.views?.[0] || {};
+  const pluginView = pluginSidecar.ui_config?.views?.[0] || {};
+  for (const field of ['entrypoint', 'path', 'title', 'show_in_toolbar', 'hide_floating_composer']) {
+    if (rootView[field] !== pluginView[field]) {
+      errors.push(
+        `sidecars/context-monitor/sidecar.json: ui_config.views[0].${field} (${JSON.stringify(pluginView[field])}) must match root sidecar.json (${JSON.stringify(rootView[field])})`
+      );
+    }
+  }
+  return errors;
+}
+
 if (import.meta.url === pathToFileURL(process.argv[1] || '').href) {
   const manifestPath = resolve(process.argv[2] || join(REPO_ROOT, 'hub-manifest.json'));
   const sidecarPath = join(REPO_ROOT, 'sidecar.json');
+  const pluginPath = join(REPO_ROOT, 'plugin.json');
+  const pluginSidecarPath = join(REPO_ROOT, 'sidecars', 'context-monitor', 'sidecar.json');
   const { version } = JSON.parse(readFileSync(join(REPO_ROOT, 'package.json'), 'utf8'));
   let manifest;
   let sidecar;
+  let plugin;
+  let pluginSidecar;
+  const bomErrors = [];
   try {
-    manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
-    sidecar = JSON.parse(readFileSync(sidecarPath, 'utf8'));
+    const rawManifest = readFileSync(manifestPath, 'utf8');
+    const rawSidecar = readFileSync(sidecarPath, 'utf8');
+    const rawPlugin = readFileSync(pluginPath, 'utf8');
+    const rawPluginSidecar = readFileSync(pluginSidecarPath, 'utf8');
+    for (const [label, raw] of [
+      ['hub-manifest.json', rawManifest],
+      ['sidecar.json', rawSidecar],
+      ['plugin.json', rawPlugin],
+      ['sidecars/context-monitor/sidecar.json', rawPluginSidecar],
+    ]) {
+      if (raw.startsWith('\uFEFF')) bomErrors.push(`${label}: must not start with a UTF-8 BOM`);
+    }
+    manifest = JSON.parse(rawManifest.replace(/^\uFEFF/, ''));
+    sidecar = JSON.parse(rawSidecar.replace(/^\uFEFF/, ''));
+    plugin = JSON.parse(rawPlugin.replace(/^\uFEFF/, ''));
+    pluginSidecar = JSON.parse(rawPluginSidecar.replace(/^\uFEFF/, ''));
   } catch (err) {
     console.error(err.message);
     process.exit(1);
   }
   const errors = [
+    ...bomErrors,
     ...validateManifest(manifest, { packageVersion: version }).map((e) => `hub-manifest.json: ${e}`),
-    ...validateSidecarConfig(sidecar),
+    ...validatePluginManifest(plugin, { packageVersion: version, repoRoot: REPO_ROOT }),
+    ...validateSidecarConfig(sidecar, { file: 'sidecar.json' }),
+    ...validateSidecarConfig(pluginSidecar, { file: 'sidecars/context-monitor/sidecar.json' }),
+    ...validateDualSidecarParity(sidecar, pluginSidecar),
   ];
   for (const e of errors) console.error(e);
   if (errors.length) process.exit(1);
   const logOut = process.env.npm_config_json === 'true' ? console.error : console.log;
-  logOut(`hub-manifest.json and sidecar.json are valid (${manifest.id} ${manifest.version})`);
+  logOut(`hub-manifest.json, plugin.json, and dual sidecar manifests are valid (${manifest.id} ${manifest.version})`);
 }
